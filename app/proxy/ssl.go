@@ -260,6 +260,7 @@ func (h *Http) makeTLSConfig() *tls.Config {
 			tls.CurveP256,
 			tls.X25519,
 			tls.CurveP384,
+			tls.X25519MLKEM768,
 		},
 	}
 }
