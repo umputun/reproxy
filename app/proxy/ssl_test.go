@@ -22,6 +22,51 @@ import (
 	"github.com/umputun/reproxy/app/proxy/acmetest"
 )
 
+func TestSSL_KeyExchange(t *testing.T) {
+	p := Http{}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewUnstartedServer(handler)
+	server.Config = p.makeHTTPSServer(server.Listener.Addr().String(), handler)
+	server.TLS = server.Config.TLSConfig
+	server.StartTLS()
+	defer server.Close()
+
+	cases := []struct {
+		name    string
+		version uint16
+		groups  []tls.CurveID
+		want    tls.CurveID
+	}{
+		{"hybrid TLS 1.3", tls.VersionTLS13, []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, tls.X25519MLKEM768},
+		{"classical TLS 1.3", tls.VersionTLS13, []tls.CurveID{tls.CurveP256}, tls.CurveP256},
+		{"classical TLS 1.2", tls.VersionTLS12, []tls.CurveID{tls.CurveP384}, tls.CurveP384},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := *server.Client()
+			transport := client.Transport.(*http.Transport).Clone()
+			defer transport.CloseIdleConnections()
+			transport.TLSClientConfig.MinVersion = tc.version
+			transport.TLSClientConfig.MaxVersion = tc.version
+			transport.TLSClientConfig.CurvePreferences = tc.groups
+			client.Transport = transport
+			client.Timeout = 5 * time.Second
+
+			req, err := http.NewRequestWithContext(t.Context(), "GET", server.URL, http.NoBody)
+			require.NoError(t, err)
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+			require.NotNil(t, resp.TLS)
+			assert.Equal(t, tc.version, resp.TLS.Version)
+			assert.Equal(t, tc.want.String(), resp.TLS.CurveID.String())
+		})
+	}
+}
+
 func TestSSL_Redirect(t *testing.T) {
 	p := Http{}
 
