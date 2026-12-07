@@ -1141,6 +1141,52 @@ func TestService_ScheduleHealthCheck(t *testing.T) {
 	assert.False(t, mappers[2].dead)
 }
 
+func TestService_ScheduleHealthCheckAfterReload(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	deadPing := "http://" + ln.Addr().String() + "/ping"
+	require.NoError(t, ln.Close()) // nothing listens there now, so the ping fails
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("OK"))
+	}))
+	defer ts.Close()
+
+	events := make(chan ProviderID, 1)
+	p := &ProviderMock{
+		EventsFunc: func(ctx context.Context) <-chan ProviderID { return events },
+		ListFunc: func() ([]URLMapper, error) {
+			return []URLMapper{
+				{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8081/$1", ProviderID: PIDocker, PingURL: ts.URL},
+				{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8082/$1", ProviderID: PIDocker, PingURL: deadPing},
+			}, nil
+		},
+	}
+
+	svc := NewService([]Provider{p}, 10*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc.ScheduleHealthCheck(ctx, time.Hour) // the interval alone would not check again during the test
+	go func() { _ = svc.Run(ctx) }()
+
+	// every reload rebuilds the routes as alive, so a reload must be followed by a health check
+	events <- PIDocker
+	require.Eventually(t, func() bool {
+		for _, m := range svc.Mappers() {
+			if m.PingURL == deadPing {
+				return m.dead
+			}
+		}
+		return false
+	}, 2*time.Second, 10*time.Millisecond, "a backend failing its ping is routed to after a reload")
+
+	for _, m := range svc.Mappers() {
+		if m.PingURL == ts.URL {
+			assert.False(t, m.dead)
+		}
+	}
+}
+
 func Test_ping(t *testing.T) {
 	port := rand.Intn(10000) + 40000
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
