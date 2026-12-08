@@ -382,6 +382,8 @@ In order to eliminate the need to pass custom params/environment, the default `-
 
 Another default set in the similar dynamic way is `--ssl.http-port`. For run inside of the docker container it set to `8080` and without to `80`. 
 
+On Linux, reproxy listens with plain TCP, not Multipath TCP (MPTCP). Go has enabled MPTCP on Linux listen sockets by default since 1.24, and reproxy turns that default off because the demonstrated exploit for kernel CVE-2026-98432 goes through an MPTCP listener. Clients that request MPTCP fall back to regular TCP. To restore Go's default, set the environment variable `GODEBUG=multipathtcp=2`. Plugins are separate binaries and keep their own default; a plugin can turn MPTCP off the same way, with `godebug multipathtcp=0` in its own `go.mod`.
+
 ## Ping, health checks and fail-over
 
 reproxy provides two endpoints for this purpose:
