@@ -181,6 +181,10 @@ func Test_limiterSystemHandler(t *testing.T) {
 	}))
 
 	ts := httptest.NewServer(handler)
+	defer ts.Close()
+	// a burst of 100 new connections can overflow the listen queue on macOS, which resets the extra ones
+	tr := &http.Transport{MaxConnsPerHost: 10}
+	defer tr.CloseIdleConnections()
 	var wg sync.WaitGroup
 	wg.Add(100)
 	for range 100 {
@@ -188,7 +192,7 @@ func Test_limiterSystemHandler(t *testing.T) {
 			defer wg.Done()
 			req, err := http.NewRequest("GET", ts.URL, http.NoBody)
 			assert.NoError(t, err)
-			client := http.Client{}
+			client := http.Client{Transport: tr}
 			resp, err := client.Do(req)
 			assert.NoError(t, err)
 			if resp != nil {
@@ -208,6 +212,10 @@ func Test_limiterClientHandlerNoMatches(t *testing.T) {
 	}))
 
 	ts := httptest.NewServer(handler)
+	defer ts.Close()
+	// a burst of 100 new connections can overflow the listen queue on macOS, which resets the extra ones
+	tr := &http.Transport{MaxConnsPerHost: 10}
+	defer tr.CloseIdleConnections()
 	var wg sync.WaitGroup
 	wg.Add(100)
 	for range 100 {
@@ -215,7 +223,7 @@ func Test_limiterClientHandlerNoMatches(t *testing.T) {
 			defer wg.Done()
 			req, err := http.NewRequest("GET", ts.URL, http.NoBody)
 			assert.NoError(t, err)
-			client := http.Client{}
+			client := http.Client{Transport: tr}
 			resp, err := client.Do(req)
 			assert.NoError(t, err)
 			if resp != nil {
@@ -245,6 +253,10 @@ func Test_limiterClientHandlerWithMatches(t *testing.T) {
 	}
 
 	ts := httptest.NewServer(wrapWithContext(handler))
+	defer ts.Close()
+	// a burst of 100 new connections can overflow the listen queue on macOS, which resets the extra ones
+	tr := &http.Transport{MaxConnsPerHost: 10}
+	defer tr.CloseIdleConnections()
 
 	var wg sync.WaitGroup
 	wg.Add(100)
@@ -258,10 +270,12 @@ func Test_limiterClientHandlerWithMatches(t *testing.T) {
 			ctx = context.WithValue(ctx, ctxMatch, m)
 			req = req.WithContext(ctx)
 
-			client := http.Client{}
+			client := http.Client{Transport: tr}
 			resp, err := client.Do(req)
 			assert.NoError(t, err)
-			resp.Body.Close()
+			if resp != nil {
+				resp.Body.Close()
+			}
 		}(i)
 	}
 	wg.Wait()

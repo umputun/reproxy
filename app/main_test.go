@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ import (
 )
 
 var setupLoggerOnce sync.Once
+
+var pluginRuns atomic.Int32
 
 func setupLogger() {
 	setupLoggerOnce.Do(func() {
@@ -224,13 +227,22 @@ func Test_MainWithPlugin(t *testing.T) {
 	waitForHTTPServerStart(proxyPort)
 
 	pluginPort, releasePluginPort := getFreePort(t)
-	plugin := lib.Plugin{Name: "TestPlugin", Address: "127.0.0.1:" + strconv.Itoa(pluginPort), Methods: []string{"HeaderThing", "ErrorThing"},
+	// net/rpc registrations are process-wide and permanent, so a fixed name fails on the second run under -count
+	pluginName := "TestPlugin" + strconv.Itoa(int(pluginRuns.Add(1)))
+	plugin := lib.Plugin{Name: pluginName, Address: "127.0.0.1:" + strconv.Itoa(pluginPort), Methods: []string{"HeaderThing", "ErrorThing"},
 		Secret: "test-secret"}
 	releasePluginPort()
+	pluginCtx, pluginCancel := context.WithCancel(context.Background())
+	pluginDone := make(chan struct{})
 	go func() {
-		if err := plugin.Do(context.Background(), fmt.Sprintf("http://127.0.0.1:%d", conductorPort), &TestPlugin{}); err != nil {
+		defer close(pluginDone)
+		if err := plugin.Do(pluginCtx, fmt.Sprintf("http://127.0.0.1:%d", conductorPort), &TestPlugin{}); err != nil {
 			assert.NotEqual(t, "proxy server closed, http: Server closed", err.Error())
 		}
+	}()
+	defer func() {
+		pluginCancel()
+		<-pluginDone
 	}()
 
 	time.Sleep(time.Second)
