@@ -224,7 +224,8 @@ func Test_MainWithPlugin(t *testing.T) {
 	waitForHTTPServerStart(proxyPort)
 
 	pluginPort, releasePluginPort := getFreePort(t)
-	plugin := lib.Plugin{Name: "TestPlugin", Address: "127.0.0.1:" + strconv.Itoa(pluginPort), Methods: []string{"HeaderThing", "ErrorThing"},
+	// net/rpc registers plugins process-wide, so a fixed name fails on the second run under -count
+	plugin := lib.Plugin{Name: "TestPlugin" + strconv.Itoa(pluginPort), Address: "127.0.0.1:" + strconv.Itoa(pluginPort), Methods: []string{"HeaderThing", "ErrorThing"},
 		Secret: "test-secret"}
 	releasePluginPort()
 	go func() {
