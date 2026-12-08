@@ -85,6 +85,8 @@ Providers are processed in order: static → file → docker → consul-catalog.
 - **Port allocation**: Use `net.Listen("tcp", "127.0.0.1:0")` to get OS-allocated ports instead of random range - avoids port collisions when previous test's port is in TIME_WAIT state
 - **httptest cleanup**: Always close `httptest.Server` with `defer ds.Close()` to prevent goroutine leaks between tests ("Fail in goroutine after TestX has completed" errors)
 - **Context timeouts**: Context timeouts must be longer than `waitForServer` timeouts to allow proper server startup and cleanup
+- **Connection bursts**: Bursts of new connections can overflow the macOS listen queue and cause "connection reset by peer", especially under `-race`. Give each such test its own `http.Transport` with `MaxConnsPerHost` to cap simultaneous connections
+- **Plugins in tests**: `lib.Plugin.Do` registers the name on the process-wide `net/rpc` server for the life of the process. Give each test invocation a unique name (a package-level counter) so `go test -count` can repeat it. Cancel the plugin context and wait for `Do` to return before stopping reproxy
 
 ## Key Patterns
 
