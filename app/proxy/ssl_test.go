@@ -40,6 +40,8 @@ func TestSSL_KeyExchange(t *testing.T) {
 		want    tls.CurveID
 	}{
 		{"hybrid TLS 1.3", tls.VersionTLS13, []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, tls.X25519MLKEM768},
+		{"hybrid P-256 TLS 1.3", tls.VersionTLS13, []tls.CurveID{tls.SecP256r1MLKEM768}, tls.SecP256r1MLKEM768},
+		{"hybrid P-384 TLS 1.3", tls.VersionTLS13, []tls.CurveID{tls.SecP384r1MLKEM1024}, tls.SecP384r1MLKEM1024},
 		{"classical TLS 1.3", tls.VersionTLS13, []tls.CurveID{tls.CurveP256}, tls.CurveP256},
 		{"classical TLS 1.2", tls.VersionTLS12, []tls.CurveID{tls.CurveP384}, tls.CurveP384},
 	}
