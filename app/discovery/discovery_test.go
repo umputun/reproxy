@@ -1141,49 +1141,49 @@ func TestService_ScheduleHealthCheck(t *testing.T) {
 	assert.False(t, mappers[2].dead)
 }
 
-func TestService_ScheduleHealthCheckAfterReload(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	deadPing := "http://" + ln.Addr().String() + "/ping"
-	require.NoError(t, ln.Close()) // nothing listens there now, so the ping fails
-
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("OK"))
-	}))
-	defer ts.Close()
-
+func TestService_RunKeepsHealthAcrossReload(t *testing.T) {
+	// a reload must keep a backend found dead excluded, and must not mark a new backend dead
+	oldPing, newPing := "http://127.0.0.1:8081/ping", "http://127.0.0.1:8082/ping"
+	all := []URLMapper{
+		{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8081/$1", ProviderID: PIDocker, PingURL: oldPing},
+		{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8082/$1", ProviderID: PIDocker, PingURL: newPing},
+	}
+	var listLock sync.Mutex
+	listed := 1
 	events := make(chan ProviderID, 1)
 	p := &ProviderMock{
 		EventsFunc: func(ctx context.Context) <-chan ProviderID { return events },
 		ListFunc: func() ([]URLMapper, error) {
-			return []URLMapper{
-				{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8081/$1", ProviderID: PIDocker, PingURL: ts.URL},
-				{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8082/$1", ProviderID: PIDocker, PingURL: deadPing},
-			}, nil
+			listLock.Lock()
+			defer listLock.Unlock()
+			return append([]URLMapper(nil), all[:listed]...), nil
 		},
 	}
 
 	svc := NewService([]Provider{p}, 10*time.Millisecond)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	svc.ScheduleHealthCheck(ctx, time.Hour) // the interval alone would not check again during the test
+	svc.ScheduleHealthCheck(ctx, time.Hour)
 	go func() { _ = svc.Run(ctx) }()
 
-	// every reload rebuilds the routes as alive, so a reload must be followed by a health check
 	events <- PIDocker
-	require.Eventually(t, func() bool {
-		for _, m := range svc.Mappers() {
-			if m.PingURL == deadPing {
-				return m.dead
-			}
+	require.Eventually(t, func() bool { return len(svc.Mappers()) == 1 }, 2*time.Second, 5*time.Millisecond)
+	svc.lock.Lock()
+	for _, mappers := range svc.mappers {
+		for i := range mappers {
+			mappers[i].dead = true
 		}
-		return false
-	}, 2*time.Second, 10*time.Millisecond, "a backend failing its ping is routed to after a reload")
+	}
+	svc.lock.Unlock()
+
+	listLock.Lock()
+	listed = 2
+	listLock.Unlock()
+	events <- PIDocker
+	require.Eventually(t, func() bool { return len(svc.Mappers()) == 2 }, 2*time.Second, 5*time.Millisecond)
 
 	for _, m := range svc.Mappers() {
-		if m.PingURL == ts.URL {
-			assert.False(t, m.dead)
-		}
+		assert.Equal(t, m.PingURL == oldPing, m.dead, m.PingURL)
 	}
 }
 

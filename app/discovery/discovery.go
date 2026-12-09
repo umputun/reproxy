@@ -36,8 +36,6 @@ type Service struct {
 	// lock.RLock; the wholesale cache reset in Run runs under the exclusive lock.Lock and so needs no cacheLock
 	cacheLock sync.RWMutex
 	interval  time.Duration
-	// reloaded tells the health-check loop that Run rebuilt the mappers, which come back alive
-	reloaded chan struct{}
 }
 
 const mappersCacheCapacity = 1024
@@ -136,7 +134,7 @@ const (
 
 // NewService makes service with given providers
 func NewService(providers []Provider, interval time.Duration) *Service {
-	return &Service{providers: providers, interval: interval, reloaded: make(chan struct{}, 1)}
+	return &Service{providers: providers, interval: interval}
 }
 
 // Run runs blocking loop getting events from all providers
@@ -176,12 +174,24 @@ func (s *Service) Run(ctx context.Context) error {
 				}
 			}
 			s.lock.Lock()
+			// keep backends found dead excluded until the health check passes them
+			deadPings := map[string]bool{}
+			for _, mappers := range s.mappers {
+				for _, m := range mappers {
+					if m.PingURL != "" && m.dead {
+						deadPings[m.PingURL] = true
+					}
+				}
+			}
 			s.mappers = make(map[string][]URLMapper)
 			s.mappersCache = make(map[string]*list.Element)
 			s.cacheOrder = list.New()
 			s.serverRegexps = make(map[string]*regexp.Regexp)
 			s.serverOrder = nil
 			for _, m := range lst {
+				if m.PingURL != "" && deadPings[m.PingURL] {
+					m.dead = true
+				}
 				s.mappers[m.Server] = append(s.mappers[m.Server], m)
 			}
 			for server := range s.mappers {
@@ -206,10 +216,6 @@ func (s *Service) Run(ctx context.Context) error {
 				return s.serverOrder[i] < s.serverOrder[j]
 			})
 			s.lock.Unlock()
-			select {
-			case s.reloaded <- struct{}{}:
-			default: // a check is already pending
-			}
 		}
 	}
 }
@@ -437,28 +443,23 @@ func (s *Service) ScheduleHealthCheck(ctx context.Context, interval time.Duratio
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		check := func() {
-			pingErrs := s.CheckHealth()
-
-			s.lock.Lock()
-			for _, mappers := range s.mappers {
-				for i := range mappers {
-					if err, ok := pingErrs[mappers[i].PingURL]; ok {
-						mappers[i].dead = false
-						if err != nil {
-							mappers[i].dead = true
-						}
-					}
-				}
-			}
-			s.lock.Unlock()
-		}
 		for {
 			select {
 			case <-ticker.C:
-				check()
-			case <-s.reloaded: // reloaded mappers are all alive until checked
-				check()
+				pingErrs := s.CheckHealth()
+
+				s.lock.Lock()
+				for _, mappers := range s.mappers {
+					for i := range mappers {
+						if err, ok := pingErrs[mappers[i].PingURL]; ok {
+							mappers[i].dead = false
+							if err != nil {
+								mappers[i].dead = true
+							}
+						}
+					}
+				}
+				s.lock.Unlock()
 			case <-ctx.Done():
 				return
 			}
