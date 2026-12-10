@@ -1143,7 +1143,11 @@ func TestService_ScheduleHealthCheck(t *testing.T) {
 
 func TestService_RunKeepsHealthAcrossReload(t *testing.T) {
 	// a reload must keep a backend found dead excluded, and must not mark a new backend dead
-	oldPing, newPing := "http://127.0.0.1:8081/ping", "http://127.0.0.1:8082/ping"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer ts.Close()
+	oldPing, newPing := "http://127.0.0.1:8081/ping", ts.URL+"/ping"
 	all := []URLMapper{
 		{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8081/$1", ProviderID: PIDocker, PingURL: oldPing},
 		{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8082/$1", ProviderID: PIDocker, PingURL: newPing},
@@ -1183,8 +1187,18 @@ func TestService_RunKeepsHealthAcrossReload(t *testing.T) {
 	require.Eventually(t, func() bool { return len(svc.Mappers()) == 2 }, 2*time.Second, 5*time.Millisecond)
 
 	for _, m := range svc.Mappers() {
-		assert.Equal(t, m.PingURL == oldPing, m.dead, m.PingURL)
+		if m.PingURL == oldPing {
+			assert.True(t, m.dead, m.PingURL)
+		}
 	}
+	require.Never(t, func() bool {
+		for _, m := range svc.Mappers() {
+			if m.PingURL == newPing && m.dead {
+				return true
+			}
+		}
+		return false
+	}, 100*time.Millisecond, 5*time.Millisecond)
 }
 
 func Test_ping(t *testing.T) {
