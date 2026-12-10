@@ -1141,6 +1141,66 @@ func TestService_ScheduleHealthCheck(t *testing.T) {
 	assert.False(t, mappers[2].dead)
 }
 
+func TestService_RunKeepsHealthAcrossReload(t *testing.T) {
+	// a reload must keep a backend found dead excluded, and must not mark a new backend dead
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer ts.Close()
+	oldPing, newPing := "http://127.0.0.1:8081/ping", ts.URL+"/ping"
+	all := []URLMapper{
+		{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8081/$1", ProviderID: PIDocker, PingURL: oldPing},
+		{SrcMatch: *regexp.MustCompile("^/api/(.*)"), Dst: "http://127.0.0.1:8082/$1", ProviderID: PIDocker, PingURL: newPing},
+	}
+	var listLock sync.Mutex
+	listed := 1
+	events := make(chan ProviderID, 1)
+	p := &ProviderMock{
+		EventsFunc: func(ctx context.Context) <-chan ProviderID { return events },
+		ListFunc: func() ([]URLMapper, error) {
+			listLock.Lock()
+			defer listLock.Unlock()
+			return append([]URLMapper(nil), all[:listed]...), nil
+		},
+	}
+
+	svc := NewService([]Provider{p}, 10*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc.ScheduleHealthCheck(ctx, time.Hour)
+	go func() { _ = svc.Run(ctx) }()
+
+	events <- PIDocker
+	require.Eventually(t, func() bool { return len(svc.Mappers()) == 1 }, 2*time.Second, 5*time.Millisecond)
+	svc.lock.Lock()
+	for _, mappers := range svc.mappers {
+		for i := range mappers {
+			mappers[i].dead = true
+		}
+	}
+	svc.lock.Unlock()
+
+	listLock.Lock()
+	listed = 2
+	listLock.Unlock()
+	events <- PIDocker
+	require.Eventually(t, func() bool { return len(svc.Mappers()) == 2 }, 2*time.Second, 5*time.Millisecond)
+
+	for _, m := range svc.Mappers() {
+		if m.PingURL == oldPing {
+			assert.True(t, m.dead, m.PingURL)
+		}
+	}
+	require.Never(t, func() bool {
+		for _, m := range svc.Mappers() {
+			if m.PingURL == newPing && m.dead {
+				return true
+			}
+		}
+		return false
+	}, 100*time.Millisecond, 5*time.Millisecond)
+}
+
 func Test_ping(t *testing.T) {
 	port := rand.Intn(10000) + 40000
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

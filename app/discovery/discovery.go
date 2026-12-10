@@ -174,12 +174,24 @@ func (s *Service) Run(ctx context.Context) error {
 				}
 			}
 			s.lock.Lock()
+			// keep backends found dead excluded until the health check passes them
+			deadPings := map[string]bool{}
+			for _, mappers := range s.mappers {
+				for _, m := range mappers {
+					if m.PingURL != "" && m.dead {
+						deadPings[m.PingURL] = true
+					}
+				}
+			}
 			s.mappers = make(map[string][]URLMapper)
 			s.mappersCache = make(map[string]*list.Element)
 			s.cacheOrder = list.New()
 			s.serverRegexps = make(map[string]*regexp.Regexp)
 			s.serverOrder = nil
 			for _, m := range lst {
+				if m.PingURL != "" && deadPings[m.PingURL] {
+					m.dead = true
+				}
 				s.mappers[m.Server] = append(s.mappers[m.Server], m)
 			}
 			for server := range s.mappers {
