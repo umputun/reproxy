@@ -237,6 +237,38 @@ func TestConsulCatalog_List(t *testing.T) {
 	}
 }
 
+func TestConsulCatalog_List_enabledTagWins(t *testing.T) {
+	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
+		return []consulService{
+			{ServiceID: "id1", ServiceName: "off-false", ServiceAddress: "off-false", ServicePort: 1000,
+				Labels: map[string]string{"reproxy.enabled": "false", "reproxy.route": "^/off-false/(.*)"}},
+			{ServiceID: "id2", ServiceName: "off-no", ServiceAddress: "off-no", ServicePort: 2000,
+				Labels: map[string]string{"reproxy.enabled": "no", "reproxy.server": "off.example.com"}},
+			{ServiceID: "id3", ServiceName: "off-zero", ServiceAddress: "off-zero", ServicePort: 3000,
+				Labels: map[string]string{"reproxy.enabled": "0", "reproxy.dest": "/x/$1"}},
+			{ServiceID: "id4", ServiceName: "on", ServiceAddress: "on", ServicePort: 4000,
+				Labels: map[string]string{"reproxy.enabled": "true", "reproxy.route": "^/on/(.*)"}},
+			{ServiceID: "id5", ServiceName: "implicit", ServiceAddress: "implicit", ServicePort: 5000,
+				Labels: map[string]string{"reproxy.route": "^/implicit/(.*)"}},
+		}, nil
+	}}
+
+	cc := &ConsulCatalog{client: clientMock}
+	res, err := cc.List()
+	require.NoError(t, err)
+
+	dests := make([]string, 0, len(res))
+	for _, r := range res {
+		dests = append(dests, r.Dst)
+	}
+	assert.Contains(t, dests, "http://on:4000/$1", "reproxy.enabled=true with a route should be listed")
+	assert.Contains(t, dests, "http://implicit:5000/$1", "a route tag without reproxy.enabled should be listed")
+	assert.NotContains(t, dests, "http://off-false:1000/$1", "reproxy.enabled=false should win over reproxy.route")
+	assert.NotContains(t, dests, "http://off-no:2000/$1", "reproxy.enabled=no should win over reproxy.server")
+	assert.NotContains(t, dests, "http://off-zero:3000/x/$1", "reproxy.enabled=0 should win over reproxy.dest")
+	assert.Len(t, dests, 2)
+}
+
 func TestConsulCatalog_ListForwardHealthChecks(t *testing.T) {
 	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
 		return []consulService{
