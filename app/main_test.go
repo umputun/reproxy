@@ -455,6 +455,8 @@ func Test_splitAtCommas(t *testing.T) {
 			[]string{"Access-Control-Allow-Headers:\"DNT,X-CustomHeader,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type\"", "header123:val", "foo:\"bar1,bar2\""},
 		},
 		{"", []string{}},
+		{"vv1, ", []string{"vv1", ""}},
+		{"vv1, ,vv2", []string{"vv1", "", "vv2"}},
 	}
 
 	for i, tt := range tbl {
