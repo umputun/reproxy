@@ -181,6 +181,45 @@ func TestService_Match(t *testing.T) {
 	}
 }
 
+func TestService_MatchLongerRuleFirstWithManyRules(t *testing.T) {
+	// with 13 or more rules the sort that moves assets rules last must keep the longest-first order
+	p := &ProviderMock{
+		EventsFunc: func(ctx context.Context) <-chan ProviderID {
+			res := make(chan ProviderID, 1)
+			res <- PIFile
+			return res
+		},
+		ListFunc: func() ([]URLMapper, error) {
+			res := make([]URLMapper, 0, 13)
+			res = append(res, URLMapper{SrcMatch: *regexp.MustCompile("^/static/assets/files/(.*)"), MatchType: MTStatic,
+				AssetsWebRoot: "/static/assets/files", AssetsLocation: "/var/www/", ProviderID: PIFile})
+			for i, src := range []string{"/api/v2/admin/", "/api/v2/users/", "/api/v1/", "/api/v2/", "/auth/",
+				"/api/", "/db/", "/js/", "/ws/", "/a/", "/b/", "/c/"} {
+				res = append(res, URLMapper{SrcMatch: *regexp.MustCompile("^" + src + "(.*)"),
+					Dst: fmt.Sprintf("http://127.0.0.%d:8080/$1", i+1), ProviderID: PIFile})
+			}
+			return res, nil
+		},
+	}
+
+	svc := NewService([]Provider{p}, time.Millisecond*100)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	err := svc.Run(ctx)
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Len(t, svc.Mappers(), 13)
+
+	res := svc.Match("example.com", "/api/v2/users/42")
+	require.Len(t, res.Routes, 1)
+	assert.Equal(t, "http://127.0.0.2:8080/42", res.Routes[0].Destination)
+
+	res = svc.Match("example.com", "/api/other")
+	require.Len(t, res.Routes, 1)
+	assert.Equal(t, "http://127.0.0.6:8080/other", res.Routes[0].Destination)
+}
+
 func TestService_MatchMultipleStaticSites(t *testing.T) {
 	// reproduces issue #243: two servers with assets:true routes should serve from different directories
 	p := &ProviderMock{
