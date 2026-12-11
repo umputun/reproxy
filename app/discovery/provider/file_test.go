@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -318,6 +320,43 @@ func TestFile_List(t *testing.T) {
 	assert.True(t, starEntries[3].AssetsSPA)
 	assert.Empty(t, starEntries[3].OnlyFromIPs)
 	assert.False(t, *starEntries[3].KeepHost)
+}
+
+func TestFile_ListKeepsServerRoutesOrderWithManyRules(t *testing.T) {
+	// with 13 or more routes the sort by server name length shuffled a server's routes, losing the failover order
+	var yml strings.Builder
+	yml.WriteString("default:\n")
+	want := append(make([]string, 0, 13), "http://primary:8080/$1", "http://backup1:8080/$1", "http://backup2:8080/$1")
+	for i := range 10 {
+		want = append(want, fmt.Sprintf("http://other%d:8080/$1", i))
+	}
+	for i, dst := range want {
+		route := "^/svc/(.*)"
+		if i >= 3 {
+			route = fmt.Sprintf("^/r%d/(.*)", i)
+		}
+		fmt.Fprintf(&yml, "  - {route: %q, dest: %q}\n", route, dst)
+	}
+	yml.WriteString("api.example.com:\n")
+	for i := range 3 {
+		fmt.Fprintf(&yml, "  - {route: \"^/a%d/(.*)\", dest: \"http://api%d:8080/$1\"}\n", i, i)
+	}
+	name := filepath.Join(t.TempDir(), "routes.yml")
+	require.NoError(t, os.WriteFile(name, []byte(yml.String()), 0o600))
+
+	for range 10 {
+		res, err := (&File{FileName: name}).List()
+		require.NoError(t, err)
+		require.Len(t, res, 16)
+
+		got := []string{}
+		for _, m := range res {
+			if m.Server == "*" {
+				got = append(got, m.Dst)
+			}
+		}
+		require.Equal(t, want, got)
+	}
 }
 
 func TestFile_ListErrors(t *testing.T) {

@@ -159,7 +159,8 @@ func (d *File) List() (res []discovery.URLMapper, err error) {
 			res = append(res, mapper)
 		}
 	}
-	sort.Slice(res, func(i, j int) bool {
+	// stable to keep each server's routes in their config order
+	sort.SliceStable(res, func(i, j int) bool {
 		return len(res[i].Server) > len(res[j].Server)
 	})
 

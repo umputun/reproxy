@@ -568,8 +568,9 @@ func (s *Service) mergeLists() (res []URLMapper) {
 		res = append(res, lst...)
 	}
 
-	// sort rules to make assets last and prioritize longer rules first
-	sort.Slice(res, func(i, j int) bool {
+	// prioritize longer rules first, stable to keep same-source rules in provider order and each
+	// provider's own order, which decides the failover primary
+	sort.SliceStable(res, func(i, j int) bool {
 
 		src1 := reGroup.ReplaceAllString(res[i].SrcMatch.String(), "$1")
 		src2 := reGroup.ReplaceAllString(res[j].SrcMatch.String(), "$1")
