@@ -220,6 +220,51 @@ func TestService_MatchLongerRuleFirstWithManyRules(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.6:8080/other", res.Routes[0].Destination)
 }
 
+func TestService_MatchSameSourceKeepsConfigOrderWithManyRules(t *testing.T) {
+	// with 13 or more rules the unstable length sort could reorder same-source backends and put a backup first
+	mkProvider := func(id ProviderID, srcs, dsts []string) *ProviderMock {
+		return &ProviderMock{
+			EventsFunc: func(ctx context.Context) <-chan ProviderID {
+				res := make(chan ProviderID, 1)
+				res <- id
+				return res
+			},
+			ListFunc: func() ([]URLMapper, error) {
+				res := make([]URLMapper, 0, len(srcs))
+				for i, src := range srcs {
+					res = append(res, URLMapper{SrcMatch: *regexp.MustCompile(src), Dst: dsts[i], ProviderID: id})
+				}
+				return res, nil
+			},
+		}
+	}
+
+	srcs := append(make([]string, 0, 13), "^/svc/(.*)", "^/svc/(.*)", "^/svc/(.*)")
+	dsts := append(make([]string, 0, 13), "http://primary:8080/$1", "http://backup1:8080/$1", "http://backup2:8080/$1")
+	for i := range 10 {
+		srcs = append(srcs, fmt.Sprintf("^/r%d/(.*)", i))
+		dsts = append(dsts, fmt.Sprintf("http://other%d:8080/$1", i))
+	}
+	static := mkProvider(PIStatic, srcs, dsts)
+	file := mkProvider(PIFile, []string{"^/svc/(.*)"}, []string{"http://backup3:8080/$1"})
+
+	svc := NewService([]Provider{static, file}, time.Millisecond*100)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	err := svc.Run(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Len(t, svc.Mappers(), 14)
+
+	res := svc.Match("example.com", "/svc/42")
+	dests := make([]string, 0, len(res.Routes))
+	for _, r := range res.Routes {
+		dests = append(dests, r.Destination)
+	}
+	assert.Equal(t, []string{"http://primary:8080/42", "http://backup1:8080/42", "http://backup2:8080/42",
+		"http://backup3:8080/42"}, dests)
+}
+
 func TestService_MatchMultipleStaticSites(t *testing.T) {
 	// reproduces issue #243: two servers with assets:true routes should serve from different directories
 	p := &ProviderMock{
