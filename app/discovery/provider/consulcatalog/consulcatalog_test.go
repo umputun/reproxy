@@ -34,6 +34,35 @@ func TestConsulCatalog_List_error(t *testing.T) {
 	assert.Equal(t, "error get services list, err1", err.Error())
 }
 
+func TestConsulCatalog_List_invalidRouteSkipsService(t *testing.T) {
+	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
+		return []consulService{
+			{
+				ServiceID:      "bad",
+				ServiceName:    "bad",
+				ServiceAddress: "addr1",
+				ServicePort:    1000,
+				Labels:         map[string]string{"reproxy.route": "^/(api"},
+			},
+			{
+				ServiceID:      "good",
+				ServiceName:    "good",
+				ServiceAddress: "addr2",
+				ServicePort:    2000,
+				Labels:         map[string]string{"reproxy.route": "^/web/(.*)"},
+			},
+		}, nil
+	}}
+
+	cc := &ConsulCatalog{client: clientMock}
+
+	res, err := cc.List()
+	require.NoError(t, err, "a service with an invalid route should not drop the other services")
+	require.Len(t, res, 1)
+	assert.Equal(t, "^/web/(.*)", res[0].SrcMatch.String())
+	assert.Equal(t, "http://addr2:2000/$1", res[0].Dst)
+}
+
 func TestConsulCatalog_List(t *testing.T) {
 	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
 		return []consulService{
