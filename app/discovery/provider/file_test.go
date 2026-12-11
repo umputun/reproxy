@@ -344,17 +344,19 @@ func TestFile_ListKeepsServerRoutesOrderWithManyRules(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "routes.yml")
 	require.NoError(t, os.WriteFile(name, []byte(yml.String()), 0o600))
 
-	res, err := (&File{FileName: name}).List()
-	require.NoError(t, err)
-	require.Len(t, res, 16)
+	for range 10 {
+		res, err := (&File{FileName: name}).List()
+		require.NoError(t, err)
+		require.Len(t, res, 16)
 
-	got := []string{}
-	for _, m := range res {
-		if m.Server == "*" {
-			got = append(got, m.Dst)
+		got := []string{}
+		for _, m := range res {
+			if m.Server == "*" {
+				got = append(got, m.Dst)
+			}
 		}
+		require.Equal(t, want, got)
 	}
-	assert.Equal(t, want, got)
 }
 
 func TestFile_ListErrors(t *testing.T) {
