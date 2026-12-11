@@ -759,10 +759,10 @@ func sizeParse(inp string) (uint64, error) {
 func splitAtCommas(s string) []string {
 
 	cleanup := func(s string) string {
-		if s == "" {
-			return s
-		}
 		res := strings.TrimSpace(s)
+		if res == "" {
+			return res
+		}
 		if res[0] == '"' && res[len(res)-1] == '"' {
 			res = strings.TrimPrefix(res, `"`)
 			res = strings.TrimSuffix(res, `"`)
