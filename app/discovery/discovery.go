@@ -582,8 +582,8 @@ func (s *Service) mergeLists() (res []URLMapper) {
 		return res[i].SrcMatch.String() < res[j].SrcMatch.String()
 	})
 
-	// sort to put assets down in the list
-	sort.Slice(res, func(i, j int) bool {
+	// sort to put assets down in the list, stable to keep the longest-first order from above
+	sort.SliceStable(res, func(i, j int) bool {
 		return res[i].MatchType < res[j].MatchType
 	})
 
