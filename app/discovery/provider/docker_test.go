@@ -507,6 +507,39 @@ func TestDocker_ListMultiFallBack(t *testing.T) {
 	assert.Equal(t, "/var/www2", res[3].AssetsLocation)
 }
 
+func TestDocker_ListAssetsSPA(t *testing.T) {
+	spaLabels := map[string]string{"on": "true", "yes": "yes", "bare": "", "off": "false", "no": "no", "zero": "0"}
+	dclient := &DockerClientMock{
+		ListContainersFunc: func() ([]containerInfo, error) {
+			res := make([]containerInfo, 0, len(spaLabels))
+			for name, v := range spaLabels {
+				res = append(res, containerInfo{
+					Name: name, State: "running", IP: "127.0.0.2", Ports: []int{8080},
+					Labels: map[string]string{"reproxy.server": name + ".example.com", "reproxy.assets": "/web:/var/www", "reproxy.spa": v},
+				})
+			}
+			return res, nil
+		},
+	}
+
+	d := Docker{DockerClient: dclient}
+	res, err := d.List()
+	require.NoError(t, err)
+	require.Len(t, res, len(spaLabels))
+
+	spaByServer := map[string]bool{}
+	for _, r := range res {
+		assert.Equal(t, discovery.MTStatic, r.MatchType, r.Server)
+		spaByServer[r.Server] = r.AssetsSPA
+	}
+	assert.True(t, spaByServer["on.example.com"], "reproxy.spa=true should turn spa on")
+	assert.True(t, spaByServer["yes.example.com"], "reproxy.spa=yes should turn spa on")
+	assert.True(t, spaByServer["bare.example.com"], "a bare reproxy.spa label should turn spa on")
+	assert.False(t, spaByServer["off.example.com"], "reproxy.spa=false should leave spa off")
+	assert.False(t, spaByServer["no.example.com"], "reproxy.spa=no should leave spa off")
+	assert.False(t, spaByServer["zero.example.com"], "reproxy.spa=0 should leave spa off")
+}
+
 func TestDocker_ListWithAutoAPI(t *testing.T) {
 	dclient := &DockerClientMock{
 		ListContainersFunc: func() ([]containerInfo, error) {
