@@ -813,6 +813,26 @@ func TestDockerClient_error(t *testing.T) {
 	require.EqualError(t, err, "unexpected error from docker daemon: bruh")
 }
 
+func TestDockerClient_multipleNetworks(t *testing.T) {
+	// a container on two networks and no --docker.network: the address must not depend on map order,
+	// or every refresh may see a "changed" container and routes alternate between the two networks
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"Id":"id1","Names":["/web"],"State":"running","Created":1618417435,
+			"NetworkSettings":{"Networks":{"net-b":{"IPAddress":"10.0.2.5"},"net-a":{"IPAddress":"10.0.1.5"},
+			"net-c":{"IPAddress":"10.0.3.5"}}},"Ports":[{"PrivatePort":8080}]}]`))
+	}))
+	defer srv.Close()
+	addr := fmt.Sprintf("tcp://%s", strings.TrimPrefix(srv.URL, "http://"))
+
+	client := NewDockerClient(addr, "", "1.44")
+	for range 50 {
+		c, err := client.ListContainers()
+		require.NoError(t, err)
+		require.Len(t, c, 1)
+		require.Equal(t, "10.0.1.5", c[0].IP, "the first network by name is picked")
+	}
+}
+
 func TestDocker_labelN(t *testing.T) {
 
 	tbl := []struct {
