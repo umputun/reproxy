@@ -163,7 +163,7 @@ func MakeCacheControl(cacheOpts []string) (*CacheControl, error) {
 		if len(elems) != 2 {
 			return nil, fmt.Errorf("invalid mime:age entry %q", v)
 		}
-		dur, err := time.ParseDuration(elems[1])
+		dur, err := parseDuration(elems[1])
 		if err != nil {
 			return nil, fmt.Errorf("can't parse cache duration from %s: %w", v, err)
 		}
