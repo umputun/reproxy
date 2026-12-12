@@ -649,6 +649,32 @@ func TestDocker_ListPriority(t *testing.T) {
 	assert.Equal(t, discovery.MTStatic, res[1].MatchType)
 }
 
+func TestDocker_ListKeepsSameRouteOrder(t *testing.T) {
+	routes := []string{"^/svc/(.*)", "^/svc/(.*)", "^/r0/(.*)", "^/svc/(.*)"}
+	for i := 1; i < 10; i++ {
+		routes = append(routes, fmt.Sprintf("^/r%d/(.*)", i))
+	}
+
+	containers := make([]containerInfo, 0, len(routes))
+	for i, r := range routes {
+		containers = append(containers, containerInfo{Name: fmt.Sprintf("c%d", i), State: "running",
+			IP: fmt.Sprintf("127.0.0.%d", i+1), Ports: []int{8080}, Labels: map[string]string{"reproxy.route": r}})
+	}
+	d := Docker{DockerClient: &DockerClientMock{ListContainersFunc: func() ([]containerInfo, error) { return containers, nil }}}
+
+	res, err := d.List()
+	require.NoError(t, err)
+	require.Len(t, res, 13)
+
+	dsts := []string{}
+	for _, m := range res {
+		if m.SrcMatch.String() == "^/svc/(.*)" {
+			dsts = append(dsts, m.Dst)
+		}
+	}
+	assert.Equal(t, []string{"http://127.0.0.1:8080/$1", "http://127.0.0.2:8080/$1", "http://127.0.0.4:8080/$1"}, dsts)
+}
+
 func TestDocker_events_canceled(t *testing.T) {
 	d := Docker{
 		DockerClient: &DockerClientMock{

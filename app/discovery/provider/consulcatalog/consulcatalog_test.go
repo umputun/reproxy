@@ -63,6 +63,32 @@ func TestConsulCatalog_List_invalidRouteSkipsService(t *testing.T) {
 	assert.Equal(t, "http://addr2:2000/$1", res[0].Dst)
 }
 
+func TestConsulCatalog_List_keepsSameRouteOrder(t *testing.T) {
+	routes := []string{"^/svc/(.*)", "^/svc/(.*)", "^/r0/(.*)", "^/svc/(.*)"}
+	for i := 1; i < 10; i++ {
+		routes = append(routes, fmt.Sprintf("^/r%d/(.*)", i))
+	}
+
+	services := make([]consulService, 0, len(routes))
+	for i, r := range routes {
+		services = append(services, consulService{ServiceID: fmt.Sprintf("id%d", i), ServiceName: fmt.Sprintf("name%d", i),
+			ServiceAddress: fmt.Sprintf("addr%d", i), ServicePort: 1000 + i, Labels: map[string]string{"reproxy.route": r}})
+	}
+	cc := &ConsulCatalog{client: &ConsulClientMock{GetFunc: func() ([]consulService, error) { return services, nil }}}
+
+	res, err := cc.List()
+	require.NoError(t, err)
+	require.Len(t, res, 13)
+
+	dsts := []string{}
+	for _, m := range res {
+		if m.SrcMatch.String() == "^/svc/(.*)" {
+			dsts = append(dsts, m.Dst)
+		}
+	}
+	assert.Equal(t, []string{"http://addr0:1000/$1", "http://addr1:1001/$1", "http://addr3:1003/$1"}, dsts)
+}
+
 func TestConsulCatalog_List(t *testing.T) {
 	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
 		return []consulService{

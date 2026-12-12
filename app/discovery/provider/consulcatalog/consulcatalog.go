@@ -259,7 +259,7 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 	// sort by len(SrcMatch) to have shorter matches after longer
 	// this way we can handle possible conflicts with more detailed match triggered before less detailed
 
-	sort.Slice(res, func(i, j int) bool {
+	sort.SliceStable(res, func(i, j int) bool {
 		return len(res[i].SrcMatch.String()) > len(res[j].SrcMatch.String())
 	})
 	return res, nil
