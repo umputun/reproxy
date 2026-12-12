@@ -508,15 +508,17 @@ func TestDocker_ListMultiFallBack(t *testing.T) {
 }
 
 func TestDocker_ListAssetsSPA(t *testing.T) {
-	spaLabels := map[string]string{"on": "true", "yes": "yes", "bare": "", "off": "false", "no": "no", "zero": "0"}
+	spaLabels := map[string]string{"on": "true", "yes": "yes", "bare": "", "off": "false", "no": "no", "zero": "0",
+		"n": "n", "spaced": " No ", "upper": "FALSE", "absent": ""}
 	dclient := &DockerClientMock{
 		ListContainersFunc: func() ([]containerInfo, error) {
 			res := make([]containerInfo, 0, len(spaLabels))
 			for name, v := range spaLabels {
-				res = append(res, containerInfo{
-					Name: name, State: "running", IP: "127.0.0.2", Ports: []int{8080},
-					Labels: map[string]string{"reproxy.server": name + ".example.com", "reproxy.assets": "/web:/var/www", "reproxy.spa": v},
-				})
+				labels := map[string]string{"reproxy.server": name + ".example.com", "reproxy.assets": "/web:/var/www"}
+				if name != "absent" {
+					labels["reproxy.spa"] = v
+				}
+				res = append(res, containerInfo{Name: name, State: "running", IP: "127.0.0.2", Ports: []int{8080}, Labels: labels})
 			}
 			return res, nil
 		},
@@ -538,6 +540,10 @@ func TestDocker_ListAssetsSPA(t *testing.T) {
 	assert.False(t, spaByServer["off.example.com"], "reproxy.spa=false should leave spa off")
 	assert.False(t, spaByServer["no.example.com"], "reproxy.spa=no should leave spa off")
 	assert.False(t, spaByServer["zero.example.com"], "reproxy.spa=0 should leave spa off")
+	assert.False(t, spaByServer["n.example.com"], "reproxy.spa=n should leave spa off")
+	assert.False(t, spaByServer["spaced.example.com"], "reproxy.spa=' No ' should leave spa off")
+	assert.False(t, spaByServer["upper.example.com"], "reproxy.spa=FALSE should leave spa off")
+	assert.False(t, spaByServer["absent.example.com"], "no reproxy.spa label should leave spa off")
 }
 
 func TestDocker_ListNumberedEnabled(t *testing.T) {
