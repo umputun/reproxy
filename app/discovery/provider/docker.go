@@ -104,7 +104,7 @@ func (d *Docker) parseContainerInfo(c containerInfo) (res []discovery.URLMapper)
 
 		// defaults
 		destURL, pingURL, server := fmt.Sprintf("http://%s:%d/$1", c.IP, port), fmt.Sprintf("http://%s:%d/ping", c.IP, port), "*"
-		assetsWebRoot, assetsLocation, assetsSPA := "", "", false
+		assetsWebRoot, assetsLocation := "", ""
 		forwardHealthChecks := false
 		onlyFrom := []string{}
 
@@ -112,7 +112,10 @@ func (d *Docker) parseContainerInfo(c containerInfo) (res []discovery.URLMapper)
 			enabled = true
 		}
 
-		if _, ok := d.labelN(c.Labels, n, "enabled"); ok {
+		if v, ok := d.labelN(c.Labels, n, "enabled"); ok {
+			if d.isDisabled(v) {
+				continue // an explicit disable wins over route labels and AutoAPI
+			}
 			enabled, explicit = true, true
 		}
 
@@ -162,14 +165,7 @@ func (d *Docker) parseContainerInfo(c containerInfo) (res []discovery.URLMapper)
 			}
 		}
 
-		if v, ok := d.labelN(c.Labels, n, "spa"); ok {
-			switch strings.ToLower(strings.TrimSpace(v)) {
-			case "false", "no", "n", "0":
-				assetsSPA = false
-			default:
-				assetsSPA = true // a bare label or any other value turns spa on
-			}
-		}
+		assetsSPA := d.getSPAValue(c.Labels, n)
 
 		// should not set anything, handled on matchedPort level. just use to enable implicitly
 		if _, ok := d.labelN(c.Labels, n, "port"); ok {
@@ -235,6 +231,10 @@ func (d *Docker) matchedPort(c containerInfo, n int) (port int, err error) {
 		return 0, fmt.Errorf("reproxy port %s not exposed", portLabel)
 	}
 	return port, nil
+}
+
+func (d *Docker) isDisabled(v string) bool {
+	return strings.EqualFold(v, "false") || strings.EqualFold(v, "no") || v == "0"
 }
 
 // labelN returns label value from reproxy.N.suffix, i.e. reproxy.1.server
@@ -332,7 +332,7 @@ func (d *Docker) listContainers(allowLogging bool) (res []containerInfo, err err
 		}
 
 		if v, ok := c.Labels["reproxy.enabled"]; ok {
-			if strings.EqualFold(v, "false") || strings.EqualFold(v, "no") || v == "0" {
+			if d.isDisabled(v) {
 				if allowLogging {
 					log.Printf("[DEBUG] skip container %s due to reproxy.enabled=%s", c.Name, v)
 				}
@@ -508,6 +508,19 @@ func (d *Docker) getThrottleValue(labels map[string]string, n int) int {
 		return 0
 	}
 	return num
+}
+
+func (d *Docker) getSPAValue(labels map[string]string, n int) bool {
+	v, ok := d.labelN(labels, n, "spa")
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "false", "no", "n", "0":
+		return false
+	default:
+		return true // a bare label or any other value turns spa on
+	}
 }
 
 func (d *Docker) getKeepHostValue(labels map[string]string, n int) *bool {

@@ -540,6 +540,44 @@ func TestDocker_ListAssetsSPA(t *testing.T) {
 	assert.False(t, spaByServer["zero.example.com"], "reproxy.spa=0 should leave spa off")
 }
 
+func TestDocker_ListNumberedEnabled(t *testing.T) {
+	tbl := []struct {
+		name    string
+		autoAPI bool
+		labels  map[string]string
+		want    []string
+	}{
+		{name: "numbered true", labels: map[string]string{"reproxy.1.enabled": "true"}, want: []string{"^/c1/(.*)"}},
+		{name: "numbered false alone", labels: map[string]string{"reproxy.1.enabled": "false"}, want: []string{}},
+		{name: "numbered zero with route", labels: map[string]string{"reproxy.1.enabled": "0", "reproxy.1.route": "^/one/(.*)"},
+			want: []string{}},
+		{name: "numbered false with enabled sibling", labels: map[string]string{
+			"reproxy.1.enabled": "false", "reproxy.1.route": "^/one/(.*)", "reproxy.1.server": "one.example.com",
+			"reproxy.2.enabled": "true", "reproxy.2.route": "^/two/(.*)", "reproxy.2.server": "two.example.com"},
+			want: []string{"^/two/(.*)"}},
+		{name: "route zero disabled under auto api", autoAPI: true,
+			labels: map[string]string{"reproxy.0.enabled": "NO", "reproxy.1.route": "^/one/(.*)"}, want: []string{"^/one/(.*)"}},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			dclient := &DockerClientMock{
+				ListContainersFunc: func() ([]containerInfo, error) {
+					return []containerInfo{{Name: "c1", State: "running", IP: "127.0.0.2", Ports: []int{8080}, Labels: tt.labels}}, nil
+				},
+			}
+			d := Docker{DockerClient: dclient, AutoAPI: tt.autoAPI}
+			res, err := d.List()
+			require.NoError(t, err)
+			routes := []string{}
+			for _, r := range res {
+				routes = append(routes, r.SrcMatch.String())
+			}
+			assert.ElementsMatch(t, tt.want, routes)
+		})
+	}
+}
+
 func TestDocker_ListWithAutoAPI(t *testing.T) {
 	dclient := &DockerClientMock{
 		ListContainersFunc: func() ([]containerInfo, error) {
