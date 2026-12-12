@@ -162,8 +162,13 @@ func (d *Docker) parseContainerInfo(c containerInfo) (res []discovery.URLMapper)
 			}
 		}
 
-		if _, ok := d.labelN(c.Labels, n, "spa"); ok {
-			assetsSPA = true
+		if v, ok := d.labelN(c.Labels, n, "spa"); ok {
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "false", "no", "n", "0":
+				assetsSPA = false
+			default:
+				assetsSPA = true // a bare label or any other value turns spa on
+			}
 		}
 
 		// should not set anything, handled on matchedPort level. just use to enable implicitly
