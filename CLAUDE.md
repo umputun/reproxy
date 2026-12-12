@@ -97,6 +97,7 @@ Providers are processed in order: static → file → docker → consul-catalog.
 - Tests use testify assertions
 - Response writers inside the access-log middleware (e.g. gzip's `compressWriter`) must route body bytes through `Write` and must not implement `io.ReaderFrom`: gorilla's combined logger counts bytes only in its `Write` hook, so a `ReadFrom` path logs size 0
 - Route-ordering sorts (`mergeLists`, provider `List` sorts) must be `sort.SliceStable`: `sort.Slice` reorders equal elements once a slice has 13 or more, and the order of same-source routes decides the failover primary, round-robin rotation and provider precedence. Ordering tests need 13+ mappers to reach that path
+- Docker provider `parseContainerInfo` sits at the gocyclo limit of 30: parse a new label's value in a `get<Label>Value` helper beside `getKeepHostValue`, `getForwardHealthChecksValue` and `getSPAValue`, not inline in the loop
 
 ## Environment Detection
 
