@@ -282,6 +282,8 @@ func TestConsulCatalog_List_portTag(t *testing.T) {
 				Labels: map[string]string{"reproxy.route": "^/zero/(.*)", "reproxy.port": "0"}},
 			{ServiceID: "id5", ServiceName: "too-big", ServiceAddress: "too-big", ServicePort: 5000,
 				Labels: map[string]string{"reproxy.route": "^/big/(.*)", "reproxy.port": "70000"}},
+			{ServiceID: "id6", ServiceName: "port-only", ServiceAddress: "port-only", ServicePort: 6000,
+				Labels: map[string]string{"reproxy.port": "9002"}},
 		}, nil
 	}}
 
