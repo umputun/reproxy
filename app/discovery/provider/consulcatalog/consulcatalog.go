@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -29,6 +30,7 @@ type consulService struct {
 	ServiceTags    []string `json:"ServiceTags"`
 	ServiceAddress string   `json:"ServiceAddress"`
 	ServicePort    int      `json:"ServicePort"`
+	Address        string   `json:"Address"` // node address, used when the service registers none
 
 	Labels map[string]string `json:"-"`
 }
@@ -160,8 +162,10 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 		enabled := false
 		srcURL := "^/(.*)"
 		port := cc.servicePort(c)
-		destURL := fmt.Sprintf("http://%s:%d/$1", c.ServiceAddress, port)
-		pingURL := fmt.Sprintf("http://%s:%d/ping", c.ServiceAddress, port)
+		// consul accepts an IPv6 address registered with brackets, and JoinHostPort adds its own
+		hostPort := net.JoinHostPort(strings.Trim(c.ServiceAddress, "[]"), strconv.Itoa(port))
+		destURL := "http://" + hostPort + "/$1"
+		pingURL := "http://" + hostPort + "/ping"
 		server := "*"
 		var keepHost *bool
 		forwardHealthChecks := false
@@ -182,7 +186,7 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 
 		if v, ok := c.Labels["reproxy.dest"]; ok {
 			enabled = true
-			destURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, port, v)
+			destURL = "http://" + hostPort + v
 		}
 
 		if v, ok := c.Labels["reproxy.server"]; ok {
@@ -201,7 +205,7 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 
 		if v, ok := c.Labels["reproxy.ping"]; ok {
 			enabled = true
-			pingURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, port, v)
+			pingURL = "http://" + hostPort + v
 		}
 
 		if v, ok := c.Labels["reproxy.keep-host"]; ok {

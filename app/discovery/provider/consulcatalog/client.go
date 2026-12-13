@@ -120,6 +120,9 @@ func (cl *consulClient) getServices(serviceName string) ([]consulService, error)
 	}
 
 	for idx, s := range services {
+		if s.ServiceAddress == "" {
+			s.ServiceAddress = s.Address
+		}
 		s.Labels = make(map[string]string)
 		for _, t := range s.ServiceTags {
 			if strings.HasPrefix(t, "reproxy.") {
