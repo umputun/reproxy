@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -756,6 +757,94 @@ func TestDocker_refresh(t *testing.T) {
 
 	time.Sleep(time.Millisecond)
 	assert.Empty(t, events, "unexpect refresh notification from events channel")
+}
+
+func TestDocker_routesAfterListError(t *testing.T) {
+	containers := []containerInfo{
+		{ID: "1", Name: "c1", State: "running", IP: "127.0.0.1", Ports: []int{8080}},
+		{ID: "2", Name: "c2", State: "running", IP: "127.0.0.2", Ports: []int{8080}},
+	}
+
+	tbl := []struct {
+		name         string
+		running      func(at time.Duration) int // number of running containers
+		down         func(at time.Duration) bool
+		otherEventAt time.Duration // another provider asks for a reload, 0 for never
+		lostAt       time.Duration // the docker routes are gone by this time
+		backAt       time.Duration // and are back by this time
+		reloads      int           // in the first two minutes
+	}{
+		{
+			name: "reload after a container change",
+			running: func(at time.Duration) int {
+				if at < 5*time.Second {
+					return 1
+				}
+				return 2
+			},
+			down:   func(at time.Duration) bool { return at > 10*time.Second && at < 15*time.Second },
+			lostAt: 12 * time.Second, backAt: 22 * time.Second, reloads: 3, // start, change, retry
+		},
+		{
+			name:         "reload by another provider, docker down for several polls",
+			running:      func(time.Duration) int { return 2 },
+			down:         func(at time.Duration) bool { return at > 3*time.Second && at < 55*time.Second },
+			otherEventAt: 4 * time.Second,
+			lostAt:       6 * time.Second, backAt: 62 * time.Second, reloads: 3, // start, other provider, retry
+		},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				d := Docker{
+					DockerClient: &DockerClientMock{
+						ListContainersFunc: func() ([]containerInfo, error) {
+							at := time.Since(start)
+							if tt.down(at) {
+								return nil, errors.New("docker unavailable")
+							}
+							return containers[:tt.running(at)], nil
+						},
+					},
+					AutoAPI:         true,
+					RefreshInterval: 10 * time.Second,
+				}
+				otherEvents := make(chan discovery.ProviderID)
+				other := &discovery.ProviderMock{
+					EventsFunc: func(context.Context) <-chan discovery.ProviderID { return otherEvents },
+					ListFunc:   func() ([]discovery.URLMapper, error) { return nil, nil },
+				}
+
+				ctx, cancel := context.WithCancel(context.Background())
+				svc := discovery.NewService([]discovery.Provider{&d, other}, time.Second)
+				done := make(chan error, 1)
+				go func() { done <- svc.Run(ctx) }()
+				defer func() {
+					cancel()
+					require.ErrorIs(t, <-done, context.Canceled)
+				}()
+				sleepUntil := func(at time.Duration) { time.Sleep(at - time.Since(start)) }
+
+				sleepUntil(2 * time.Second)
+				assert.Len(t, svc.Mappers(), tt.running(0), "routes at start")
+
+				if tt.otherEventAt > 0 {
+					sleepUntil(tt.otherEventAt)
+					otherEvents <- discovery.PIFile
+				}
+				sleepUntil(tt.lostAt)
+				assert.Empty(t, svc.Mappers(), "the reload could not list the containers")
+
+				sleepUntil(tt.backAt)
+				assert.Len(t, svc.Mappers(), 2, "routes are back after docker recovers")
+
+				sleepUntil(2 * time.Minute)
+				assert.Len(t, other.ListCalls(), tt.reloads, "one retry, no reload loop")
+			})
+		})
+	}
 }
 
 func TestDockerClient(t *testing.T) {

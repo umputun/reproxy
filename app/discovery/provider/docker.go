@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -36,6 +37,10 @@ type Docker struct {
 	AutoAPI         bool
 	APIPrefix       string
 	RefreshInterval time.Duration
+
+	// set by a failed List, which drops docker routes from the reload; the next
+	// successful poll then signals again even with unchanged containers
+	listFailed atomic.Bool
 }
 
 // DockerClient defines interface listing containers and subscribing to events
@@ -70,6 +75,7 @@ func (d *Docker) Events(ctx context.Context) (res <-chan discovery.ProviderID) {
 func (d *Docker) List() ([]discovery.URLMapper, error) {
 	containers, err := d.listContainers(true)
 	if err != nil {
+		d.listFailed.Store(true)
 		return nil, err
 	}
 
@@ -268,7 +274,7 @@ func (d *Docker) events(ctx context.Context, eventsCh chan<- discovery.ProviderI
 			return
 		}
 
-		refresh := false
+		refresh := d.listFailed.Swap(false)
 		seen := make(map[string]bool)
 
 		for _, c := range containers {
@@ -282,7 +288,7 @@ func (d *Docker) events(ctx context.Context, eventsCh chan<- discovery.ProviderI
 		}
 
 		if len(saved) != len(seen) || refresh {
-			log.Printf("[INFO] changes in running containers detected: refreshing routes")
+			log.Printf("[INFO] changes in running containers detected or the last list failed: refreshing routes")
 			for k := range saved {
 				delete(saved, k)
 			}
