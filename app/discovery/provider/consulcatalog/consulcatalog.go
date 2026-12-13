@@ -129,6 +129,20 @@ func (cc *ConsulCatalog) fingerprints(services []consulService) map[string]int {
 	return res
 }
 
+// servicePort returns the port set by the reproxy.port tag, or the service port when the tag is missing or invalid
+func (cc *ConsulCatalog) servicePort(c consulService) int {
+	v, ok := c.Labels["reproxy.port"]
+	if !ok {
+		return c.ServicePort
+	}
+	port, err := strconv.Atoi(v)
+	if err != nil || port <= 0 || port > 65535 {
+		log.Printf("[WARN] port label value %s is not valid, ignoring", v)
+		return c.ServicePort
+	}
+	return port
+}
+
 // List all containers and make url mappers
 // If AutoAPI enabled all each container and set all params, if not - allow only container with reproxy.* tags
 func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
@@ -145,8 +159,9 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 	for _, c := range services {
 		enabled := false
 		srcURL := "^/(.*)"
-		destURL := fmt.Sprintf("http://%s:%d/$1", c.ServiceAddress, c.ServicePort)
-		pingURL := fmt.Sprintf("http://%s:%d/ping", c.ServiceAddress, c.ServicePort)
+		port := cc.servicePort(c)
+		destURL := fmt.Sprintf("http://%s:%d/$1", c.ServiceAddress, port)
+		pingURL := fmt.Sprintf("http://%s:%d/ping", c.ServiceAddress, port)
 		server := "*"
 		var keepHost *bool
 		forwardHealthChecks := false
@@ -167,7 +182,7 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 
 		if v, ok := c.Labels["reproxy.dest"]; ok {
 			enabled = true
-			destURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, c.ServicePort, v)
+			destURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, port, v)
 		}
 
 		if v, ok := c.Labels["reproxy.server"]; ok {
@@ -186,7 +201,7 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 
 		if v, ok := c.Labels["reproxy.ping"]; ok {
 			enabled = true
-			pingURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, c.ServicePort, v)
+			pingURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, port, v)
 		}
 
 		if v, ok := c.Labels["reproxy.keep-host"]; ok {
