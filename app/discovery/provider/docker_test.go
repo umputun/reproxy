@@ -814,8 +814,7 @@ func TestDockerClient_error(t *testing.T) {
 }
 
 func TestDockerClient_multipleNetworks(t *testing.T) {
-	// a container on two networks and no --docker.network: the address must not depend on map order,
-	// or every refresh may see a "changed" container and routes alternate between the two networks
+	// random network selection caused spurious route refreshes
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"Id":"id1","Names":["/web"],"State":"running","Created":1618417435,
 			"NetworkSettings":{"Networks":{"net-b":{"IPAddress":"10.0.2.5"},"net-a":{"IPAddress":"10.0.1.5"},
@@ -831,6 +830,37 @@ func TestDockerClient_multipleNetworks(t *testing.T) {
 		require.Len(t, c, 1)
 		require.Equal(t, "10.0.1.5", c[0].IP, "the first network by name is picked")
 	}
+}
+
+func TestDockerClient_networkWithoutIP(t *testing.T) {
+	// docker reports an empty IPAddress for an IPv6-only network; it sorts first here
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"Id":"id1","Names":["/web"],"State":"running","Created":1618417435,
+			"NetworkSettings":{"Networks":{"net-b":{"IPAddress":"10.0.2.5"},"net-a":{"IPAddress":""},
+			"net-c":{"IPAddress":"10.0.3.5"}}},"Ports":[{"PrivatePort":8080}]}]`))
+	}))
+	defer srv.Close()
+	addr := fmt.Sprintf("tcp://%s", strings.TrimPrefix(srv.URL, "http://"))
+
+	t.Run("no network defined, empty address skipped", func(t *testing.T) {
+		client := NewDockerClient(addr, "", "1.44")
+		for range 50 {
+			c, err := client.ListContainers()
+			require.NoError(t, err)
+			require.Len(t, c, 1)
+			require.Equal(t, "10.0.2.5", c[0].IP, "the first network by name with an address is picked")
+		}
+	})
+
+	t.Run("defined network with empty address, no fall through", func(t *testing.T) {
+		client := NewDockerClient(addr, "net-a", "1.44")
+		for range 50 {
+			c, err := client.ListContainers()
+			require.NoError(t, err)
+			require.Len(t, c, 1)
+			require.Empty(t, c[0].IP, "another network must not be used when --docker.network is set")
+		}
+	})
 }
 
 func TestDocker_labelN(t *testing.T) {
