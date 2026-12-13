@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"regexp"
@@ -444,9 +445,15 @@ func (d *dockerClient) ListContainers() ([]containerInfo, error) {
 		c.Labels = resp.Labels
 		c.TS = time.Unix(resp.Created, 0)
 
-		for k, v := range resp.NetworkSettings.Networks {
+		// walk networks by name: map order is random, and without --docker.network a container on
+		// several networks would get a different address on each refresh
+		for _, k := range slices.Sorted(maps.Keys(resp.NetworkSettings.Networks)) {
+			ip := resp.NetworkSettings.Networks[k].IPAddress
+			if ip == "" { // no IPv4 address, e.g. an IPv6-only network
+				continue
+			}
 			if d.network == "" || k == d.network { // match on network name if defined
-				c.IP = v.IPAddress
+				c.IP = ip
 				break
 			}
 		}
