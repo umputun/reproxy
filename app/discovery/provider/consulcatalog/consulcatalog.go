@@ -162,7 +162,8 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 		enabled := false
 		srcURL := "^/(.*)"
 		port := cc.servicePort(c)
-		hostPort := net.JoinHostPort(c.ServiceAddress, strconv.Itoa(port))
+		// consul accepts an IPv6 address registered with brackets, and JoinHostPort adds its own
+		hostPort := net.JoinHostPort(strings.Trim(c.ServiceAddress, "[]"), strconv.Itoa(port))
 		destURL := "http://" + hostPort + "/$1"
 		pingURL := "http://" + hostPort + "/ping"
 		server := "*"

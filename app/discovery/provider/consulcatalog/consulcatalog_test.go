@@ -320,14 +320,19 @@ func TestConsulCatalog_List_ipv6Address(t *testing.T) {
 				Labels: map[string]string{"reproxy.route": "^/v6/(.*)"}},
 			{ServiceID: "id2", ServiceName: "dest-ping", ServiceAddress: "2001:db8::6", ServicePort: 9090,
 				Labels: map[string]string{"reproxy.dest": "/x/$1", "reproxy.ping": "/health"}},
+			{ServiceID: "id3", ServiceName: "bracketed", ServiceAddress: "[2001:db8::7]", ServicePort: 7070,
+				Labels: map[string]string{"reproxy.route": "^/bracketed/(.*)"}},
 		}, nil
 	}}
 
 	cc := &ConsulCatalog{client: clientMock}
 	res, err := cc.List()
 	require.NoError(t, err)
-	require.Len(t, res, 2)
+	require.Len(t, res, 3)
 
+	assert.Equal(t, "http://[2001:db8::7]:7070/$1", res[0].Dst)
+	assert.Equal(t, "http://[2001:db8::7]:7070/ping", res[0].PingURL)
+	res = res[1:]
 	assert.Equal(t, "http://[2001:db8::5]:8080/$1", res[0].Dst)
 	assert.Equal(t, "http://[2001:db8::5]:8080/ping", res[0].PingURL)
 	assert.Equal(t, "http://[2001:db8::6]:9090/x/$1", res[1].Dst)
