@@ -448,8 +448,12 @@ func (d *dockerClient) ListContainers() ([]containerInfo, error) {
 		// walk networks by name: map order is random, and without --docker.network a container on
 		// several networks would get a different address on each refresh
 		for _, k := range slices.Sorted(maps.Keys(resp.NetworkSettings.Networks)) {
+			ip := resp.NetworkSettings.Networks[k].IPAddress
+			if ip == "" { // no IPv4 address, e.g. an IPv6-only network
+				continue
+			}
 			if d.network == "" || k == d.network { // match on network name if defined
-				c.IP = resp.NetworkSettings.Networks[k].IPAddress
+				c.IP = ip
 				break
 			}
 		}
