@@ -269,6 +269,48 @@ func TestConsulCatalog_List_enabledTagWins(t *testing.T) {
 	assert.Len(t, dests, 2)
 }
 
+func TestConsulCatalog_List_portTag(t *testing.T) {
+	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
+		return []consulService{
+			{ServiceID: "id1", ServiceName: "port", ServiceAddress: "port", ServicePort: 1000,
+				Labels: map[string]string{"reproxy.route": "^/port/(.*)", "reproxy.port": "9000"}},
+			{ServiceID: "id2", ServiceName: "dest-ping", ServiceAddress: "dest-ping", ServicePort: 2000,
+				Labels: map[string]string{"reproxy.dest": "/x/$1", "reproxy.ping": "/health", "reproxy.port": "9001"}},
+			{ServiceID: "id3", ServiceName: "not-a-number", ServiceAddress: "not-a-number", ServicePort: 3000,
+				Labels: map[string]string{"reproxy.route": "^/nan/(.*)", "reproxy.port": "abc"}},
+			{ServiceID: "id4", ServiceName: "zero", ServiceAddress: "zero", ServicePort: 4000,
+				Labels: map[string]string{"reproxy.route": "^/zero/(.*)", "reproxy.port": "0"}},
+			{ServiceID: "id5", ServiceName: "too-big", ServiceAddress: "too-big", ServicePort: 5000,
+				Labels: map[string]string{"reproxy.route": "^/big/(.*)", "reproxy.port": "70000"}},
+		}, nil
+	}}
+
+	cc := &ConsulCatalog{client: clientMock}
+	res, err := cc.List()
+	require.NoError(t, err)
+
+	dests := make([]string, 0, len(res))
+	pings := make([]string, 0, len(res))
+	for _, r := range res {
+		dests = append(dests, r.Dst)
+		pings = append(pings, r.PingURL)
+	}
+	assert.ElementsMatch(t, []string{
+		"http://port:9000/$1",
+		"http://dest-ping:9001/x/$1",
+		"http://not-a-number:3000/$1",
+		"http://zero:4000/$1",
+		"http://too-big:5000/$1",
+	}, dests, "reproxy.port should set the destination port, an invalid value should keep the service port")
+	assert.ElementsMatch(t, []string{
+		"http://port:9000/ping",
+		"http://dest-ping:9001/health",
+		"http://not-a-number:3000/ping",
+		"http://zero:4000/ping",
+		"http://too-big:5000/ping",
+	}, pings, "reproxy.port should set the ping port, an invalid value should keep the service port")
+}
+
 func TestConsulCatalog_ListForwardHealthChecks(t *testing.T) {
 	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
 		return []consulService{
