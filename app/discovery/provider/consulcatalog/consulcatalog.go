@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -161,8 +162,9 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 		enabled := false
 		srcURL := "^/(.*)"
 		port := cc.servicePort(c)
-		destURL := fmt.Sprintf("http://%s:%d/$1", c.ServiceAddress, port)
-		pingURL := fmt.Sprintf("http://%s:%d/ping", c.ServiceAddress, port)
+		hostPort := net.JoinHostPort(c.ServiceAddress, strconv.Itoa(port))
+		destURL := "http://" + hostPort + "/$1"
+		pingURL := "http://" + hostPort + "/ping"
 		server := "*"
 		var keepHost *bool
 		forwardHealthChecks := false
@@ -183,7 +185,7 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 
 		if v, ok := c.Labels["reproxy.dest"]; ok {
 			enabled = true
-			destURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, port, v)
+			destURL = "http://" + hostPort + v
 		}
 
 		if v, ok := c.Labels["reproxy.server"]; ok {
@@ -202,7 +204,7 @@ func (cc *ConsulCatalog) List() ([]discovery.URLMapper, error) {
 
 		if v, ok := c.Labels["reproxy.ping"]; ok {
 			enabled = true
-			pingURL = fmt.Sprintf("http://%s:%d%s", c.ServiceAddress, port, v)
+			pingURL = "http://" + hostPort + v
 		}
 
 		if v, ok := c.Labels["reproxy.keep-host"]; ok {

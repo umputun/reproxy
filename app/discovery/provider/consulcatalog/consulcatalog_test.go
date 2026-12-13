@@ -313,6 +313,27 @@ func TestConsulCatalog_List_portTag(t *testing.T) {
 	}, pings, "reproxy.port should set the ping port, an invalid value should keep the service port")
 }
 
+func TestConsulCatalog_List_ipv6Address(t *testing.T) {
+	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
+		return []consulService{
+			{ServiceID: "id1", ServiceName: "default", ServiceAddress: "2001:db8::5", ServicePort: 8080,
+				Labels: map[string]string{"reproxy.route": "^/v6/(.*)"}},
+			{ServiceID: "id2", ServiceName: "dest-ping", ServiceAddress: "2001:db8::6", ServicePort: 9090,
+				Labels: map[string]string{"reproxy.dest": "/x/$1", "reproxy.ping": "/health"}},
+		}, nil
+	}}
+
+	cc := &ConsulCatalog{client: clientMock}
+	res, err := cc.List()
+	require.NoError(t, err)
+	require.Len(t, res, 2)
+
+	assert.Equal(t, "http://[2001:db8::5]:8080/$1", res[0].Dst)
+	assert.Equal(t, "http://[2001:db8::5]:8080/ping", res[0].PingURL)
+	assert.Equal(t, "http://[2001:db8::6]:9090/x/$1", res[1].Dst)
+	assert.Equal(t, "http://[2001:db8::6]:9090/health", res[1].PingURL)
+}
+
 func TestConsulCatalog_ListForwardHealthChecks(t *testing.T) {
 	clientMock := &ConsulClientMock{GetFunc: func() ([]consulService, error) {
 		return []consulService{
