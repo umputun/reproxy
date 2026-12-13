@@ -13,3 +13,8 @@ catalog change. The failed-List retry added on fix-audit-findings doesn't cover 
 failed. Recording the snapshot from what List actually installed would fix it, but codex flagged that
 regular polls would then keep restarting discovery's quiet period and postpone reloads; a fix needs a
 design for that. Found by the final revmux round on fix-audit-findings.
+
+The docker provider has the same gap (`Docker.events` in `app/discovery/provider/docker.go`): a
+container restarting while discovery lists docker gets no route, and when it is back before the next
+poll with the same id, IP and creation time, nothing looks changed. Reproduced while reviewing PR #292,
+whose failed-List retry doesn't cover it, since nothing failed.
