@@ -154,6 +154,10 @@ func TestMakeCacheControl(t *testing.T) {
 
 		{[]string{"12h", "text/html:10h", "image/png:6h"}, 12 * time.Hour,
 			map[string]time.Duration{"text/html": 10 * time.Hour, "image/png": 6 * time.Hour}, nil},
+		{[]string{"12h", "text/html:7d", "image/png:6h"}, 12 * time.Hour,
+			map[string]time.Duration{"text/html": 7 * 24 * time.Hour, "image/png": 6 * time.Hour}, nil},
+		{[]string{"12h", "text/html:x7d"}, 0, nil,
+			errors.New(`can't parse cache duration from text/html:x7d: can't parse "x7d" as duration: strconv.Atoi: parsing "x7": invalid syntax`)},
 		{[]string{"12h", "10h", "image/png:6h"}, 0, nil, errors.New(`invalid mime:age entry "10h"`)},
 		{[]string{"12h", "abc:10zzh", "image/png:6h"}, 0, nil,
 			errors.New(`can't parse cache duration from abc:10zzh: time: unknown unit "zzh" in duration "10zzh"`)},
