@@ -29,6 +29,7 @@ type consulService struct {
 	ServiceTags    []string `json:"ServiceTags"`
 	ServiceAddress string   `json:"ServiceAddress"`
 	ServicePort    int      `json:"ServicePort"`
+	Address        string   `json:"Address"` // node address, used when the service registers none
 
 	Labels map[string]string `json:"-"`
 }

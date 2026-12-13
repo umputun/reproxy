@@ -159,6 +159,26 @@ func TestClient_getServices(t *testing.T) {
 	assert.Empty(t, v)
 }
 
+func TestClient_getServices_nodeAddress(t *testing.T) {
+	body := `[
+{"ServiceID":"s1","ServiceName":"n1","Address":"10.0.0.5","ServiceAddress":"","ServicePort":1000},
+{"ServiceID":"s2","ServiceName":"n2","Address":"10.0.0.6","ServiceAddress":"192.168.1.2","ServicePort":2000}
+]`
+
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		rw.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	cl := &consulClient{address: server.URL, httpClient: server.Client()}
+
+	services, err := cl.getServices("service1")
+	require.NoError(t, err)
+	require.Len(t, services, 2)
+	assert.Equal(t, "10.0.0.5", services[0].ServiceAddress, "empty service address takes the node address")
+	assert.Equal(t, "192.168.1.2", services[1].ServiceAddress, "service address wins over the node address")
+}
+
 func TestClient_getServices_request_error(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 	}))
