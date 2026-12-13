@@ -308,7 +308,7 @@ Users may turn the assets server on (off by default) to serve static files. As l
 
 In addition to the common assets server, multiple custom assets servers are supported. Each provider has a different way to define such a static rule, and some providers may not support it at all. For example, multiple asset servers make sense in static (command line provider), file provider, and even useful with docker providers, however it makes very little sense with consul catalog provider.
 
-1. static provider - if destination element prefixed by `assets:` or `spa:` it will be treated as file-server. For example `*,/web,assets:/var/www,` will serve all `/web/*` request with a file server on top of `/var/www` directory.
+1. static provider - if destination element prefixed by `assets:` or `spa:` it will be treated as file-server. For example `*,/web,assets:/var/www,` will serve all `/web/*` request with a file server on top of `/var/www` directory. Note: the source element must be a path prefix (e.g., `/web`), not a regex pattern.
 2. file provider - setting optional fields `assets: true` or `spa: true`. Note: the `route` field must be a path prefix (e.g., `/`, `/web/`), not a regex pattern.
 3. docker provider - `reproxy.assets=web-root:location`, i.e. `reproxy.assets=/web:/var/www`. Switching to spa mode done by setting `reproxy.spa` to `yes` or `true`
 
@@ -323,7 +323,7 @@ There are two ways to set cache duration:
 
 With `--assets.cache` set, assets are sent with `Cache-Control: public` unless access to them is restricted: with global basic auth, and for static routes with per-route auth or an IP allowlist, the header is `Cache-Control: private`, so a shared cache in front of reproxy doesn't keep them and serve them to other clients. A `Cache-Control` already on the response with `no-store` or a bare `private`, set by a plugin or `--header`, is kept as is.
 
-Custom 404 (not found) page can be set with `--assets.not-found=<path>` parameter. The path should be relative to the assets root.
+Custom 404 (not found) page can be set with `--assets.not-found=<path>` parameter. The path should be relative to the assets root. It applies to the common assets server (`--assets.location`) only; custom assets servers defined by providers serve the default 404 page.
 
 ## Using reproxy as a base image
 
