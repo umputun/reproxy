@@ -89,7 +89,8 @@ func (h *Http) redirectHandler() http.Handler {
 		if httpsPort == 443 {
 			portSuffix = ""
 		}
-		newURL := fmt.Sprintf("https://%s%s%s", server, portSuffix, r.URL.Path)
+		// escaped path, the decoded one would turn %3F, %23 and %25 into ?, # and a bare %
+		newURL := fmt.Sprintf("https://%s%s%s", server, portSuffix, r.URL.EscapedPath())
 		if r.URL.RawQuery != "" {
 			newURL += "?" + r.URL.RawQuery
 		}

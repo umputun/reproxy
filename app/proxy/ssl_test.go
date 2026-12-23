@@ -117,6 +117,27 @@ func TestSSL_RedirectHost(t *testing.T) {
 	}
 }
 
+func TestSSL_RedirectEscapedPath(t *testing.T) {
+	tbl := []struct{ target, location string }{
+		{target: "/a%3Fb?x=1", location: "https://example.com/a%3Fb?x=1"},
+		{target: "/a%23b", location: "https://example.com/a%23b"},
+		{target: "/100%25", location: "https://example.com/100%25"},
+		{target: "/a%20b/c%2Fd", location: "https://example.com/a%20b/c%2Fd"},
+	}
+
+	p := Http{}
+	for _, tt := range tbl {
+		t.Run(tt.target, func(t *testing.T) {
+			req := httptest.NewRequest("GET", tt.target, http.NoBody)
+			req.Host = "example.com"
+			wr := httptest.NewRecorder()
+			p.redirectHandler().ServeHTTP(wr, req)
+			assert.Equal(t, http.StatusTemporaryRedirect, wr.Code)
+			assert.Equal(t, tt.location, wr.Header().Get("Location"))
+		})
+	}
+}
+
 func TestSSL_httpChallengeOnlyRouter(t *testing.T) {
 	log.Setup(log.Debug, log.LevelBraces)
 
