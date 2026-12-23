@@ -489,13 +489,16 @@ func (h *Http) fileServer(assetsWebRoot, assetsLocation string, spa bool, notFou
 		return nil, fmt.Errorf("failed to create file server: %w", err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// http.StripPrefix compares the web root with RawPath too and answers 404
-		// when the client escaped it differently
-		u := *r.URL
-		u.RawPath = ""
-		r2 := *r
-		r2.URL = &u
-		fs.ServeHTTP(w, &r2)
+		// http.StripPrefix compares the web root with RawPath too and answers 404 when the client
+		// escaped it differently. An escaped slash stays, as net/http refuses its relative redirects by it.
+		if r.URL.RawPath != "" && !strings.Contains(strings.ToLower(r.URL.RawPath), "%2f") {
+			u := *r.URL
+			u.RawPath = ""
+			r2 := *r
+			r2.URL = &u
+			r = &r2
+		}
+		fs.ServeHTTP(w, r)
 	}), nil
 }
 

@@ -1228,6 +1228,37 @@ func TestHttp_fileServerEncodedWebRoot(t *testing.T) {
 	}
 }
 
+func TestHttp_fileServerEncodedSlash(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "a", "sub"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "sub", "index.html"), []byte("sub index"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "f.txt"), []byte("file"), 0o600))
+
+	tbl := []struct {
+		root, target string
+		code         int
+		location     string
+	}{
+		{root: "/web", target: "/web/a/sub", code: http.StatusMovedPermanently, location: "sub/"},
+		{root: "/@web", target: "/%40web/a/sub", code: http.StatusMovedPermanently, location: "sub/"},
+		{root: "/web", target: "/web/a%2Ff.txt", code: http.StatusOK},
+		{root: "/web", target: "/web/a%2Fsub", code: http.StatusNotFound},
+		{root: "/web", target: "/web/a%2fsub", code: http.StatusNotFound},
+		{root: "/web", target: "/web/a%2Fsub%2Findex.html", code: http.StatusNotFound},
+		{root: "/@web", target: "/%40web/a%2Fsub", code: http.StatusNotFound},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.target, func(t *testing.T) {
+			fs, err := (&Http{}).fileServer(tt.root, dir, false, nil)
+			require.NoError(t, err)
+			wr := httptest.NewRecorder()
+			fs.ServeHTTP(wr, httptest.NewRequest(http.MethodGet, tt.target, http.NoBody))
+			assert.Equal(t, tt.code, wr.Code)
+			assert.Equal(t, tt.location, wr.Header().Get("Location"))
+		})
+	}
+}
+
 func TestHttp_isAssetRequest(t *testing.T) {
 	tbl := []struct {
 		req            string
