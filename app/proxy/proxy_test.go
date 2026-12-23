@@ -1144,7 +1144,7 @@ func TestHttp_withBasicAuth(t *testing.T) {
 	}()
 
 	// wait for server to be ready
-	client := http.Client{Timeout: 100 * time.Millisecond}
+	client := http.Client{Timeout: 5 * time.Second}
 	require.Eventually(t, func() bool {
 		_, err := client.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/")
 		return err == nil
