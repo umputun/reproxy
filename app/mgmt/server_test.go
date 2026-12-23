@@ -326,6 +326,16 @@ func TestResponseWriter_HijackSupported(t *testing.T) {
 	_ = conn.Close()
 }
 
+func TestMetrics_rawPathInvalidUTF8(t *testing.T) {
+	metrics := NewMetrics(MetricsConfig{LowCardinality: false})
+	handler := metrics.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	wr := httptest.NewRecorder()
+	require.NotPanics(t, func() { handler.ServeHTTP(wr, httptest.NewRequest(http.MethodGet, "/caf%E9", http.NoBody)) })
+	assert.Equal(t, http.StatusAccepted, wr.Code)
+}
+
 func TestMetrics_serverLabel(t *testing.T) {
 	match := discovery.MatchedRoute{Mapper: discovery.URLMapper{Server: "*.example.com"}}
 	tbl := []struct {

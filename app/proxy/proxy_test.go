@@ -1210,6 +1210,24 @@ func TestHttp_toHttp(t *testing.T) {
 	}
 }
 
+func TestHttp_fileServerEncodedWebRoot(t *testing.T) {
+	tbl := []struct{ name, root, target string }{
+		{name: "plain", root: "/web", target: "/web/1.html"},
+		{name: "encoded character in root", root: "/@assets", target: "/%40assets/1.html"},
+		{name: "root with a space, encoded character in file name", root: "/private docs", target: "/private%20docs/1%2Ehtml"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			fs, err := (&Http{}).fileServer(tt.root, "testdata", false, nil)
+			require.NoError(t, err)
+			wr := httptest.NewRecorder()
+			fs.ServeHTTP(wr, httptest.NewRequest(http.MethodGet, tt.target, http.NoBody))
+			assert.Equal(t, http.StatusOK, wr.Code)
+			assert.Equal(t, "test html", wr.Body.String())
+		})
+	}
+}
+
 func TestHttp_isAssetRequest(t *testing.T) {
 	tbl := []struct {
 		req            string

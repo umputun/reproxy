@@ -393,9 +393,7 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 		}
 		// r.Host holds an absolute-form target's host too; r.URL.Hostname keeps "x.com:1" of foo://x.com:1:2/
 		server := discovery.HostName(r.Host)
-		// normalize from decoded Path so alternate encodings cannot bypass route auth or IP policies
-		canonicalPath := (&url.URL{Path: r.URL.Path}).EscapedPath()
-		matches := h.Match(server, canonicalPath) // get all matches for the server:path pair
+		matches := h.Match(server, h.canonicalPath(r)) // get all matches for the server:path pair
 		match, ok := getMatch(matches, h.LBSelector)
 		if !ok {
 			next.ServeHTTP(w, r)
@@ -422,6 +420,12 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// canonicalPath returns the escaped path rebuilt from the decoded one, so alternate encodings
+// cannot bypass route auth or IP policies.
+func (h *Http) canonicalPath(r *http.Request) string {
+	return (&url.URL{Path: r.URL.Path}).EscapedPath()
 }
 
 // unsafePath reports whether the decoded path has a ";" or "\", a "." or ".." segment, or an empty
@@ -484,7 +488,15 @@ func (h *Http) fileServer(assetsWebRoot, assetsLocation string, spa bool, notFou
 	if err != nil {
 		return nil, fmt.Errorf("failed to create file server: %w", err)
 	}
-	return fs, nil
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// http.StripPrefix compares the web root with RawPath too and answers 404
+		// when the client escaped it differently
+		u := *r.URL
+		u.RawPath = ""
+		r2 := *r
+		r2.URL = &u
+		fs.ServeHTTP(w, &r2)
+	}), nil
 }
 
 func (h *Http) isAssetRequest(r *http.Request) bool {

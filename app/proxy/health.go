@@ -111,7 +111,7 @@ func (h *Http) pingHandler(next http.Handler) http.Handler {
 
 // shouldForwardHealthChecks checks if the request matches a route with ForwardHealthChecks enabled
 func (h *Http) shouldForwardHealthChecks(r *http.Request) bool {
-	matches := h.Match(discovery.HostName(r.Host), r.URL.EscapedPath())
+	matches := h.Match(discovery.HostName(r.Host), h.canonicalPath(r))
 	for _, route := range matches.Routes {
 		if route.Mapper.ForwardHealthChecks {
 			return true

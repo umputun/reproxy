@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -72,7 +73,7 @@ func NewMetrics(cfg MetricsConfig) *Metrics {
 // Middleware for the primary proxy server to publish all counters and update metrics
 func (m *Metrics) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
+		path := strings.ToValidUTF8(r.URL.Path, "\uFFFD") // prometheus panics on a label with invalid utf-8
 
 		// use route pattern instead of raw path if low cardinality mode enabled
 		if m.lowCardinality {
