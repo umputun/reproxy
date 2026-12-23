@@ -297,3 +297,22 @@ func TestHttp_pingForwardHealthChecks(t *testing.T) {
 		assert.Equal(t, "pong", string(b))
 	})
 }
+
+func TestHttp_shouldForwardHealthChecksEncodedPath(t *testing.T) {
+	tbl := []struct{ target, route string }{
+		{target: "/ping", route: "/ping"},
+		{target: "/%70ing", route: "/ping"},
+		{target: "/%68ealth", route: "/health"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.target, func(t *testing.T) {
+			h := Http{Matcher: &MatcherMock{MatchFunc: func(_, src string) discovery.Matches {
+				if src != tt.route {
+					return discovery.Matches{}
+				}
+				return discovery.Matches{Routes: []discovery.MatchedRoute{{Mapper: discovery.URLMapper{ForwardHealthChecks: true}}}}
+			}}}
+			assert.True(t, h.shouldForwardHealthChecks(httptest.NewRequest(http.MethodGet, tt.target, http.NoBody)))
+		})
+	}
+}
