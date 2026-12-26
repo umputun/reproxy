@@ -78,7 +78,7 @@ Providers are processed in order: static → file → docker → consul-catalog.
 
 - `SSLNone` - HTTP only
 - `SSLStatic` - User-provided certificates
-- `SSLAuto` - ACME/Let's Encrypt automatic certificates with DNS-01 or HTTP-01 challenges
+- `SSLAuto` - ACME/Let's Encrypt automatic certificates with DNS-01 challenges, or HTTP-01 and TLS-ALPN-01 when no DNS provider is set
 
 ## Testing Patterns
 

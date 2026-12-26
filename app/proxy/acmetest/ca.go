@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,11 +27,12 @@ import (
 
 // ACMEServer is a test implementation of the ACME protocol.
 type ACMEServer struct {
-	t         *testing.T
-	url       string
-	cl        *http.Client
-	checkDNS  func(domain string) (exists bool, value string, err error)
-	modifyReq func(*http.Request)
+	t           *testing.T
+	url         string
+	cl          *http.Client
+	checkDNS    func(domain string) (exists bool, value string, err error)
+	modifyReq   func(*http.Request)
+	tlsALPNAddr string
 
 	issuedCerts  map[string][]byte
 	orderByAuthz map[string]string // map[authzID]orderID
@@ -52,6 +55,11 @@ func CheckDNS(fn func(domain string) (exists bool, value string, err error)) Opt
 // ModifyRequest is an option to modify the request during HTTP-01 challenge.
 func ModifyRequest(fn func(r *http.Request)) Option {
 	return func(s *ACMEServer) { s.modifyReq = fn }
+}
+
+// TLSALPNAddr makes the server offer TLS-ALPN-01 as the only challenge and validate it by connecting to addr.
+func TLSALPNAddr(addr string) Option {
+	return func(s *ACMEServer) { s.tlsALPNAddr = addr }
 }
 
 // NewACMEServer creates a new ACMEServer for testing.
@@ -314,6 +322,21 @@ func (s *ACMEServer) handleAuthorization(w http.ResponseWriter, r *http.Request)
 
 	authz.Challenges = []challenge{http01Challenge, dns01Challenge}
 
+	if s.tlsALPNAddr != "" {
+		tlsALPNToken := fmt.Sprintf("tls-alpn-token-%s", authzID)
+		authz.Challenges = []challenge{{
+			Type:   "tls-alpn-01",
+			Token:  tlsALPNToken,
+			Status: "pending",
+			URL:    s.acmeURL("/challenge?token=%s&type=tls-alpn-01", tlsALPNToken),
+			Domain: authz.Identifier.Value,
+		}}
+		if o.TLSALPN01Status != "" {
+			authz.Challenges[0].Status = o.TLSALPN01Status
+			authz.Status = o.TLSALPN01Status
+		}
+	}
+
 	if err := rest.EncodeJSON(w, 200, authz); err != nil {
 		s.t.Errorf("encode authz response: %v", err)
 	}
@@ -332,7 +355,7 @@ func (s *ACMEServer) finalizeCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !o.HTTP01Accepted && !o.DNS01Accepted {
+	if !o.HTTP01Accepted && !o.DNS01Accepted && o.TLSALPN01Status != "valid" {
 		s.error(w, 400, "order not ready")
 		return
 	}
@@ -387,7 +410,7 @@ func (s *ACMEServer) finalizeCtrl(w http.ResponseWriter, r *http.Request) {
 		leaf.DNSNames = []string{csr.Subject.CommonName}
 	}
 
-	cert, err := x509.CreateCertificate(rand.Reader, s.rootTemplate, leaf, csr.PublicKey, s.rootKey)
+	cert, err := x509.CreateCertificate(rand.Reader, leaf, s.rootTemplate, csr.PublicKey, s.rootKey)
 	if err != nil {
 		s.error(w, 500, "create certificate: %v", err)
 		return
@@ -441,6 +464,8 @@ func (s *ACMEServer) challengeCtrl(w http.ResponseWriter, r *http.Request) {
 		authzID = strings.TrimPrefix(token, "http-token-")
 	case "dns-01":
 		authzID = strings.TrimPrefix(token, "dns-token-")
+	case "tls-alpn-01":
+		authzID = strings.TrimPrefix(token, "tls-alpn-token-")
 	default:
 		s.error(w, 400, "invalid challenge type")
 	}
@@ -472,6 +497,12 @@ func (s *ACMEServer) challengeCtrl(w http.ResponseWriter, r *http.Request) {
 	case "dns-01":
 		s.verifyDNS01Challenge(w, domain)
 		o.DNS01Accepted = true
+	case "tls-alpn-01":
+		o.TLSALPN01Status = "valid"
+		if err := s.verifyTLSALPN01Challenge(domain); err != nil {
+			s.t.Logf("[acmetest] TLS-ALPN-01 challenge failed: %v", err)
+			o.TLSALPN01Status = "invalid"
+		}
 	default:
 		s.error(w, 400, "invalid challenge type")
 	}
@@ -528,6 +559,29 @@ func (s *ACMEServer) verifyDNS01Challenge(w http.ResponseWriter, domain string) 
 	}
 }
 
+func (s *ACMEServer) verifyTLSALPN01Challenge(domain string) error {
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsALPNAddr, &tls.Config{
+		ServerName:         domain,
+		NextProtos:         []string{"acme-tls/1"},
+		InsecureSkipVerify: true, //nolint:gosec // the challenge certificate is self-signed by design
+	})
+	if err != nil {
+		return fmt.Errorf("connect to %s: %w", s.tlsALPNAddr, err)
+	}
+	defer conn.Close()
+
+	state := conn.ConnectionState()
+	if state.NegotiatedProtocol != "acme-tls/1" {
+		return fmt.Errorf("unexpected protocol %q", state.NegotiatedProtocol)
+	}
+	for _, ext := range state.PeerCertificates[0].Extensions {
+		if ext.Id.String() == "1.3.6.1.5.5.7.1.31" {
+			return nil
+		}
+	}
+	return fmt.Errorf("no acme identifier in the certificate")
+}
+
 func (s *ACMEServer) error(w http.ResponseWriter, code int, format string, args ...any) {
 	http.Error(w, fmt.Sprintf(format, args...), code)
 }
@@ -536,8 +590,9 @@ type order struct {
 	Identifiers    []identifier
 	Authorizations []string
 
-	HTTP01Accepted bool
-	DNS01Accepted  bool
+	HTTP01Accepted  bool
+	DNS01Accepted   bool
+	TLSALPN01Status string
 }
 
 type identifier struct {

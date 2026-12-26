@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -180,6 +182,14 @@ func (h *Http) makeAutocertManager() AutocertManager {
 		acmeIssuer.AltHTTPPort = h.SSLConfig.RedirHTTPPort
 	}
 
+	// certmagic binds port 443 for the TLS-ALPN challenge unless told where https is served already,
+	// and a failed bind fails the whole issuance without trying the HTTP challenge
+	if _, port, err := net.SplitHostPort(h.Address); err == nil {
+		if tlsPort, err := strconv.Atoi(port); err == nil {
+			acmeIssuer.AltTLSALPNPort = tlsPort
+		}
+	}
+
 	acme := certmagic.NewACMEIssuer(magic, acmeIssuer)
 	if h.SSLConfig.DNSProvider != nil {
 		acme.DNS01Solver = &certmagic.DNS01Solver{
@@ -237,6 +247,7 @@ func (h *Http) makeHTTPSAutocertServer(address string, router http.Handler, m Au
 	server := h.makeHTTPServer(address, router)
 	cfg := h.makeTLSConfig()
 	cfg.GetCertificate = m.GetCertificate
+	cfg.NextProtos = []string{"h2", "http/1.1", "acme-tls/1"} // the last one is for the TLS-ALPN challenge
 	server.TLSConfig = cfg
 	return server
 }
