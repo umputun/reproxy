@@ -49,12 +49,12 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: "v2.15.0"
+          version: "v2.16.0"
 
       - name: golangci-lint on example directory
         uses: golangci/golangci-lint-action@v9
         with:
-          version: "v2.15.0"
+          version: "v2.16.0"
           args: --config ../../.golangci.yml
           working-directory: examples/plugin
 
