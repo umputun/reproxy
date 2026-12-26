@@ -22,6 +22,7 @@ import (
 	"github.com/didip/tollbooth/v7/limiter"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
+	"github.com/go-pkgz/rest/logger"
 	"github.com/gorilla/handlers"
 	"golang.org/x/crypto/bcrypt"
 
@@ -150,7 +151,8 @@ func accessLogHandler(wr io.Writer) func(next http.Handler) http.Handler {
 	}
 }
 
-func stdoutLogHandler(enable bool, lh func(next http.Handler) http.Handler) func(next http.Handler) http.Handler {
+// stdoutLogHandler prints a line per request, with the same client address the backends get.
+func stdoutLogHandler(enable bool, trusted TrustedProxies, l logger.Backend) func(next http.Handler) http.Handler {
 
 	if !enable {
 		return passThroughHandler
@@ -164,7 +166,9 @@ func stdoutLogHandler(enable bool, lh func(next http.Handler) http.Handler) func
 				next.ServeHTTP(w, r)
 				return
 			}
-			lh(next).ServeHTTP(w, r)
+			// the logger on its own takes the address from headers any client can send
+			clientIP := func(string) string { return trusted.clientIP(r) }
+			logger.New(logger.Log(l), logger.Prefix("[INFO]"), logger.IPfn(clientIP)).Handler(next).ServeHTTP(w, r)
 		}
 		return http.HandlerFunc(fn)
 	}

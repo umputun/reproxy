@@ -279,7 +279,7 @@ The fronting proxy must append the address it received the request from to `X-Fo
 
 Backends that read `X-Forwarded-For` themselves should do it the same way: from the right, skipping only the addresses of proxies they trust and stopping at the first untrusted one. The left-most entry may be client-supplied and must not be trusted on position alone. `X-Real-IP` can be trusted only on requests that came through reproxy.
 
-Behind Cloudflare, list [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) in `--trusted-proxy`. Without it, backends see Cloudflare's address in `X-Real-IP`, the `X-Forwarded-Proto` and `X-Forwarded-Port` set by Cloudflare are dropped (see [#172](https://github.com/umputun/reproxy/issues/172)), and per-user throttling groups clients by Cloudflare peer address instead of visitor address.
+Behind Cloudflare, list [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) in `--trusted-proxy`. Without it, backends see Cloudflare's address in `X-Real-IP`, the `X-Forwarded-Proto` and `X-Forwarded-Port` set by Cloudflare are dropped (see [#172](https://github.com/umputun/reproxy/issues/172)), and per-user throttling and the `--logger.stdout` log use the Cloudflare peer address instead of the visitor address.
 
 The opposite function, setting outgoing header(s) supported as well. It can be useful in many cases, for example enforcing some custom CORS rules, security related headers and so on. This can be done with `--header` parameter (can be repeated) or env `HEADER`. For example, this is how it can be done with the docker compose:
 
@@ -302,7 +302,7 @@ User can also turn stdout log on with `--logger.stdout`. It won't affect the fil
 2021/04/16 01:18:18.959 [INFO]  GET - /api/v1/params - xxx.xxx.xxx.xxx - 200 (74) - 1.217669m
 ```
 
-If the request, or otherwise the response, has an `X-Request-ID` header, its value is added at the end of the line.
+The address in the line is the client address resolved with `--trusted-proxy`, see [client address and forwarded headers](#client-address-and-forwarded-headers). If the request, or otherwise the response, has an `X-Request-ID` header, its value is added at the end of the line.
 
 ## Assets Server
 

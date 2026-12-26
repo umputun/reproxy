@@ -20,7 +20,6 @@ import (
 
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
-	"github.com/go-pkgz/rest/logger"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/umputun/reproxy/app/discovery"
@@ -155,7 +154,7 @@ func (h *Http) Run(ctx context.Context) error {
 		h.pluginHandler(),                                    // prc to external plugins
 		headersHandler(h.ProxyHeaders, h.DropHeader),         // add response headers and delete some request headers
 		accessLogHandler(h.AccessLog),                        // apache-format log file
-		stdoutLogHandler(h.StdOutEnabled, logger.New(logger.Log(log.Default()), logger.Prefix("[INFO]")).Handler),
+		stdoutLogHandler(h.StdOutEnabled, h.TrustedProxies, log.Default()),
 		maxReqSizeHandler(h.MaxBodySize),      // limit request max size
 		gzipHandler(h.GzEnabled, h.GzExclude), // gzip response
 	)
