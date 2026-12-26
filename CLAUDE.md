@@ -87,6 +87,7 @@ Providers are processed in order: static → file → docker → consul-catalog.
 - **Context timeouts**: Context timeouts must be longer than `waitForServer` timeouts to allow proper server startup and cleanup
 - **Connection bursts**: Bursts of new connections can overflow the macOS listen queue and cause "connection reset by peer", especially under `-race`. Give each such test its own `http.Transport` with `MaxConnsPerHost` to cap simultaneous connections
 - **Plugins in tests**: `lib.Plugin.Do` registers the name on the process-wide `net/rpc` server for the life of the process. Give each test invocation a unique name (a package-level counter) so `go test -count` can repeat it. Cancel the plugin context and wait for `Do` to return before stopping reproxy
+- **Certificate domains**: certmagic tracks pending certificate requests by domain for the whole process. Give each new test that obtains a certificate its own domain, or a failing test can break another one that uses the same name
 
 ## Key Patterns
 
@@ -96,6 +97,7 @@ Providers are processed in order: static → file → docker → consul-catalog.
 - Mocks generated with moq, stored in same package with `_mock.go` suffix
 - Tests use testify assertions
 - Response writers inside the access-log middleware (e.g. gzip's `compressWriter`) must route body bytes through `Write` and must not implement `io.ReaderFrom`: gorilla's combined logger counts bytes only in its `Write` hook, so a `ReadFrom` path logs size 0
+- Client address: take it only from `TrustedProxies.clientIP(r)`. go-pkgz/rest's own lookup (`realip.Get`, used by its `logger` unless `IPfn` is set) trusts `X-Real-IP`, `CF-Connecting-IP` and `X-Forwarded-For` from any sender
 - Route-ordering sorts (`mergeLists`, provider `List` sorts) must be `sort.SliceStable`: `sort.Slice` reorders equal elements once a slice has 13 or more, and the order of same-source routes decides the failover primary, round-robin rotation and provider precedence. Ordering tests need 13+ mappers and an input `sort.Slice` actually reorders: an already-sorted fixture passes it untouched, so confirm the test fails with `sort.Slice` before the fix. For the Docker and Consul Catalog `List` sorts, with the current Go sort: same-source, same-source, a shorter route, same-source, then nine more routes of that one shorter length reverses the same-source group
 - Docker provider `parseContainerInfo` sits at the gocyclo limit of 30: parse a new label's value in a `get<Label>Value` helper beside `getKeepHostValue`, `getForwardHealthChecksValue` and `getSPAValue`, not inline in the loop
 
