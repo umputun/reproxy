@@ -302,6 +302,8 @@ User can also turn stdout log on with `--logger.stdout`. It won't affect the fil
 2021/04/16 01:18:18.959 [INFO]  GET - /api/v1/params - xxx.xxx.xxx.xxx - 200 (74) - 1.217669m
 ```
 
+If the request, or otherwise the response, has an `X-Request-ID` header, its value is added at the end of the line.
+
 ## Assets Server
 
 Users may turn the assets server on (off by default) to serve static files. As long as `--assets.location` set it treats every non-proxied request under `assets.root` as a request for static files. The assets server can be used without any proxy providers; in this mode, reproxy acts as a simple web server for the static content. Assets server also supports "spa mode" with `--assets.spa` where all not-found request forwarded to `index.html`.
