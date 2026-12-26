@@ -143,6 +143,66 @@ func Test_maxReqSizeHandler(t *testing.T) {
 	})
 }
 
+func Test_stdoutLogHandler(t *testing.T) {
+	trusted, err := ParseTrustedProxies([]string{"10.0.0.0/8"})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name, remoteAddr, path string
+		headers                map[string]string
+		want                   string
+	}{
+		{"direct client", "203.0.113.5:1234", "/a", nil, "INFO GET - /a - example.com - 203.0.113.5 - 418 (3) - "},
+		{"untrusted X-Real-IP", "203.0.113.5:1234", "/a", map[string]string{"X-Real-IP": "198.51.100.7"}, " - 203.0.113.5 - 418 "},
+		{"untrusted CF-Connecting-IP", "203.0.113.5:1234", "/a", map[string]string{"CF-Connecting-IP": "198.51.100.7"},
+			" - 203.0.113.5 - 418 "},
+		{"untrusted X-Forwarded-For", "203.0.113.5:1234", "/a", map[string]string{"X-Forwarded-For": "198.51.100.7"},
+			" - 203.0.113.5 - 418 "},
+		{"trusted proxy", "10.1.1.1:1234", "/a", map[string]string{"X-Forwarded-For": "6.6.6.6, 198.51.100.7"},
+			" - 198.51.100.7 - 418 "},
+		{"trusted proxy passing client X-Real-IP", "10.1.1.1:1234", "/a",
+			map[string]string{"X-Forwarded-For": "198.51.100.7", "X-Real-IP": "6.6.6.6"}, " - 198.51.100.7 - 418 "},
+		{"ping not logged", "203.0.113.5:1234", "/svc/ping", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var seen http.Header
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen = r.Header.Clone()
+				w.WriteHeader(http.StatusTeapot)
+				_, _ = w.Write([]byte("abc"))
+			})
+			req := httptest.NewRequest(http.MethodGet, tt.path, http.NoBody)
+			req.RemoteAddr = tt.remoteAddr
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			received := req.Header.Clone()
+			buf := bytes.Buffer{}
+			wr := httptest.NewRecorder()
+			stdoutLogHandler(true, trusted, log.New(log.Out(&buf), log.Msec))(next).ServeHTTP(wr, req)
+
+			assert.Equal(t, http.StatusTeapot, wr.Code)
+			assert.Equal(t, received, seen, "request headers reach the next handler as received")
+			if tt.want == "" {
+				assert.Empty(t, buf.String())
+				return
+			}
+			assert.Contains(t, strings.Join(strings.Fields(buf.String()), " "), strings.TrimSpace(tt.want))
+		})
+	}
+
+	t.Run("disabled", func(t *testing.T) {
+		buf := bytes.Buffer{}
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+		wr := httptest.NewRecorder()
+		h := stdoutLogHandler(false, trusted, log.New(log.Out(&buf)))(next)
+		h.ServeHTTP(wr, httptest.NewRequest(http.MethodGet, "/a", http.NoBody))
+		assert.Equal(t, http.StatusTeapot, wr.Code)
+		assert.Empty(t, buf.String())
+	})
+}
+
 func Test_signatureHandler(t *testing.T) {
 	t.Run("with signature", func(t *testing.T) {
 		wr := httptest.NewRecorder()
