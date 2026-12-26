@@ -215,12 +215,14 @@ When using ACME with discovery providers (docker, file, consul), SSL certificate
 
 ### ACME Challenges
 
-Reproxy supports two types of ACME challenges for SSL certificate validation:
+Reproxy supports three types of ACME challenges for SSL certificate validation:
 
 1. **HTTP-01 Challenge** (default): Validates domain ownership by serving a token at a specific HTTP URL. Requires port 80 to be publicly accessible.
 
-2. **DNS-01 Challenge**: Validates domain ownership by creating DNS TXT records. This method:
-   - Does not require port 80 to be accessible
+2. **TLS-ALPN-01 Challenge** (default): Validates domain ownership with a special TLS handshake on the https port. Requires port 443 to be publicly accessible and TLS to reach reproxy as is, not terminated by a load balancer or CDN in front of it.
+
+3. **DNS-01 Challenge**: Validates domain ownership by creating DNS TXT records. This method:
+   - Does not require port 80 or 443 to be accessible
    - Works with wildcard certificates
    - Requires a supported DNS provider configuration
 
@@ -228,7 +230,7 @@ Reproxy supports two types of ACME challenges for SSL certificate validation:
 
 Reproxy automatically determines which challenge method to use based on your configuration:
 
-- **HTTP-01** (default): Used when no DNS provider is configured
+- **HTTP-01** and **TLS-ALPN-01** (default): Used when no DNS provider is configured. Reproxy tries one of them, and the other if the certificate authority can't connect, so it is enough to have either port 80 or port 443 publicly accessible. Reproxy still has to be able to listen on both local ports. If it runs without the rights for port 80, set `--ssl.http-port` to a higher one, e.g. `8080`
 - **DNS-01**: Used when a DNS provider is configured
 
 You don't need to explicitly select a challenge type - just configure a DNS provider if you want to use DNS-01 challenges.
@@ -259,7 +261,7 @@ reproxy --ssl.type=auto --ssl.acme-email=admin@example.com --ssl.fqdn=example.co
 ```
 
 The DNS-01 challenge is especially useful when:
-- Your server doesn't have port 80 exposed publicly
+- Your server has neither port 80 nor port 443 exposed publicly
 - You need wildcard certificates (e.g., *.example.com)
 - You're behind restrictive firewalls
 

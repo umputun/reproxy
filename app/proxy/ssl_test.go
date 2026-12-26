@@ -266,6 +266,64 @@ func TestSSL_ACME_HTTPChallengeRouter(t *testing.T) {
 	}
 }
 
+func TestSSL_ACME_TLSALPNChallenge(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	cas := acmetest.NewACMEServer(t, acmetest.TLSALPNAddr(addr))
+
+	p := Http{
+		Address: addr,
+		SSLConfig: SSLConfig{
+			ACMELocation:  t.TempDir(),
+			FQDNs:         []string{"tls-alpn.example.com"},
+			ACMEDirectory: cas.URL(),
+		},
+	}
+	server := p.makeHTTPSAutocertServer(addr, http.NotFoundHandler(), p.makeAutocertManager())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		assert.ErrorIs(t, server.ServeTLS(ln, "", ""), http.ErrServerClosed)
+	}()
+	defer func() {
+		assert.NoError(t, server.Close())
+		<-done
+	}()
+
+	for _, protos := range [][]string{{"h2", "http/1.1"}, {"http/1.1"}} {
+		t.Run(protos[0], func(t *testing.T) {
+			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", addr,
+				&tls.Config{ServerName: "tls-alpn.example.com", NextProtos: protos, InsecureSkipVerify: true})
+			require.NoError(t, err)
+			defer conn.Close()
+			assert.Equal(t, protos[0], conn.ConnectionState().NegotiatedProtocol)
+			assert.Equal(t, []string{"tls-alpn.example.com"}, conn.ConnectionState().PeerCertificates[0].DNSNames)
+		})
+	}
+}
+
+func TestSSL_TLSALPNPort(t *testing.T) {
+	tests := []struct {
+		name, address string
+		want          int
+	}{
+		{"docker default", "0.0.0.0:8443", 8443},
+		{"local default", "127.0.0.1:443", 443},
+		{"ipv6", "[::]:9443", 9443},
+		{"no host", ":8443", 8443},
+		{"named port keeps the library default", ":https", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := Http{Address: tt.address}
+			m, ok := p.makeAutocertManager().(*cmmanager)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, m.acme.AltTLSALPNPort)
+		})
+	}
+}
+
 func TestSSL_ACME_DNSChallenge(t *testing.T) {
 	log.Setup(log.Debug, log.LevelBraces)
 
