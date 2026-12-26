@@ -1,4 +1,4 @@
-# github.com/go-pkgz/lgr v0.13.0
+# github.com/go-pkgz/lgr v0.14.1
 ## explicit; go 1.21
 github.com/go-pkgz/lgr
 # github.com/go-pkgz/repeater v1.2.0
