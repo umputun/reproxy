@@ -256,8 +256,8 @@ Reproxy currently includes support for the following DNS providers:
 
 Example with Cloudflare as DNS provider:
 ```
-export CLOUDFLARE_API_TOKEN=your_api_token
-reproxy --ssl.type=auto --ssl.acme-email=admin@example.com --ssl.fqdn=example.com
+export SSL_DNS_CLOUDFLARE_API_TOKEN=your_api_token
+reproxy --ssl.type=auto --ssl.dns.type=cloudflare --ssl.acme-email=admin@example.com --ssl.fqdn=example.com
 ```
 
 The DNS-01 challenge is especially useful when:
