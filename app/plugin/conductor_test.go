@@ -298,6 +298,53 @@ func TestConductor_Middleware(t *testing.T) {
 	t.Logf("resp: %+v", w.Result())
 }
 
+func TestConductor_MiddlewareConnectionHeader(t *testing.T) {
+	tbl := []struct {
+		name       string
+		connection []string
+		override   bool
+		want       []string
+	}{
+		{name: "no connection header"},
+		{name: "plugin header", connection: []string{"X-Auth-Role"}},
+		{name: "plugin header in lower case", connection: []string{"x-auth-role"}},
+		{name: "plugin header in a list", connection: []string{"close, X-Auth-Role ,X-Other"}, want: []string{"close, X-Other"}},
+		{name: "two connection headers", connection: []string{"X-Auth-Role", "keep-alive"}, want: []string{"keep-alive"}},
+		{name: "other header", connection: []string{"X-Other"}, want: []string{"X-Other"}},
+		{name: "upgrade echoed by the plugin", connection: []string{"Upgrade"}, want: []string{"Upgrade"}},
+		{name: "override", connection: []string{"X-Auth-Role"}, override: true},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &RPCClientMock{
+				CloseFunc: func() error { return nil },
+				CallFunc: func(_ string, _ any, reply any) error {
+					reply.(*lib.Response).StatusCode = 200
+					reply.(*lib.Response).OverrideHeadersIn = tt.override
+					reply.(*lib.Response).HeadersIn = http.Header{"X-Auth-Role": {"guest"}, "Upgrade": {"websocket"}}
+					return nil
+				},
+			}
+			c := Conductor{RPCDialer: &RPCDialerMock{DialFunc: func(context.Context, string, string) (RPCClient, error) {
+				return client, nil
+			}}}
+			require.NoError(t, c.register(lib.Plugin{Name: "Test1", Address: "127.0.0.1:8001", Methods: []string{"Mw1"}}))
+
+			req := httptest.NewRequest("GET", "http://127.0.0.1/x", http.NoBody)
+			for _, v := range tt.connection {
+				req.Header.Add("Connection", v)
+			}
+			called := false
+			c.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				called = true
+				assert.Equal(t, "guest", r.Header.Get("X-Auth-Role"))
+				assert.Equal(t, tt.want, r.Header.Values("Connection"))
+			})).ServeHTTP(httptest.NewRecorder(), req)
+			assert.True(t, called)
+		})
+	}
+}
+
 func TestConductor_MiddlewarePluginBadStatus(t *testing.T) {
 
 	rpcClient := &RPCClientMock{
