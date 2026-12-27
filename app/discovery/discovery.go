@@ -372,6 +372,9 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 	if len(loc) == 0 || loc[0] > 0 { // dest starts with a part of the path, so it has no host at all
 		return false
 	}
+	if _, after, _ := strings.Cut(dest, "//"); strings.HasPrefix(after, "/") {
+		return true // no host left, and browsers open https:///other.com as https://other.com
+	}
 	rest := src[loc[1]:] // the unmatched part of the path follows dst
 	if i := strings.IndexAny(host, "/?#"); i >= 0 {
 		host, rest = host[:i], ""
