@@ -433,10 +433,15 @@ func limiterSystemHandler(reqSec int) func(next http.Handler) http.Handler {
 // per-route overrides still apply. The ip is the client address resolved through trusted, so a
 // client can't pick its own bucket with X-Forwarded-For or X-Real-IP.
 func limiterUserHandler(reqSec int, trusted TrustedProxies) func(next http.Handler) http.Handler {
+	// tollbooth keeps a bucket for 10 years by default, so memory would grow with each new client address.
+	// a bucket refills within a second, so replacing it every minute gives an active client one extra burst
+	newLimiter := func(rate int) *limiter.Limiter {
+		return tollbooth.NewLimiter(float64(rate), &limiter.ExpirableOptions{DefaultExpirationTTL: time.Minute})
+	}
 	var routeLimiters sync.Map // map[string]*limiter.Limiter, keyed by server\x00srcMatch\x00rate
 	var globalLmt *limiter.Limiter
 	if reqSec > 0 {
-		globalLmt = tollbooth.NewLimiter(float64(reqSec), nil)
+		globalLmt = newLimiter(reqSec)
 	}
 	getRouteLimiter := func(m discovery.URLMapper) *limiter.Limiter {
 		// NUL separator is invalid in hostnames and regex source, avoiding key collisions
@@ -444,7 +449,7 @@ func limiterUserHandler(reqSec int, trusted TrustedProxies) func(next http.Handl
 		if v, ok := routeLimiters.Load(key); ok {
 			return v.(*limiter.Limiter)
 		}
-		actual, _ := routeLimiters.LoadOrStore(key, tollbooth.NewLimiter(float64(m.Throttle), nil))
+		actual, _ := routeLimiters.LoadOrStore(key, newLimiter(m.Throttle))
 		return actual.(*limiter.Limiter)
 	}
 	clientKey := func(r *http.Request) string {
