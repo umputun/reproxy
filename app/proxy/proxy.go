@@ -422,8 +422,10 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 				return
 			}
 			// a route can join its own text and the request's to a dot segment the client didn't send,
-			// i.e. /docs../x with ^/docs/?(.*) -> /docs/$1. the ones configured in the destination are fine
-			if h.dotSegments(uu.Path) > h.dotSegments(h.destinationPath(match.Mapper.Dst)) {
+			// i.e. /docs../x with ^/docs/?(.*) -> /docs/$1. the ones configured in the destination are fine. a client
+			// follows a redirect with a new request, checked on its own
+			if match.Mapper.RedirectType == discovery.RTNone &&
+				h.dotSegments(uu.Path) > h.dotSegments(h.destinationPath(match.Mapper.Dst)) {
 				log.Printf("[WARN] request path adds a dot segment to destination %s, rejected", match.Mapper.Dst)
 				h.Reporter.Report(w, http.StatusBadRequest)
 				return

@@ -379,20 +379,16 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 
 	complete := false // the host needs nothing from the path
 	ended := false    // a group picked the host and went on to the path, as foo/bar does in http://svc-$1
-	pieces := reHostPiece.FindAllString(host, -1)
-	for i := 0; i <= len(pieces); i++ {
-		text := rest
-		if i < len(pieces) {
-			token := reHostToken.MatchString(pieces[i])
-			if token || pieces[i][0] != '$' {
-				if ended {
-					return true // the configured end of the host became a part of the path
-				}
-				complete = token || !strings.ContainsAny(pieces[i][len(pieces[i])-1:], ".-_:")
-				continue
+	for _, piece := range reHostPiece.FindAllString(host, -1) {
+		token := reHostToken.MatchString(piece)
+		if token || piece[0] != '$' {
+			if ended {
+				return true // the configured end of the host became a part of the path
 			}
-			text = string(re.ExpandString(nil, pieces[i], src, loc))
+			complete = token || !strings.ContainsAny(piece[len(piece)-1:], ".-_:")
+			continue
 		}
+		text := string(re.ExpandString(nil, piece, src, loc))
 		if text == "" || ended {
 			continue
 		}
@@ -405,7 +401,7 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 		}
 		ended = slash
 	}
-	return false
+	return !ended && rest != "" && rest[0] != '/' // unlike a group, the rest never picks the host
 }
 
 // findMatchingMappers resolves srvName to its mappers. caller must hold s.lock.RLock for the s.mappers

@@ -1491,26 +1491,28 @@ func TestHttp_matchHandlerUnsafeDestination(t *testing.T) {
 	tbl := []struct {
 		name, src, dst, target string
 		code                   int
+		redirect               discovery.RedirectType
 	}{
-		{"dot segment made by the route", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs../private/x", http.StatusBadRequest},
-		{"dot segment made after a prefix", "^/api(.*)", "http://127.0.0.1:8080/$1", "/api../private/x", http.StatusBadRequest},
-		{"current segment made by the route", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs./x", http.StatusBadRequest},
-		{"plain path", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs/x", http.StatusOK},
-		{"dots inside a name", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs/..x/y..", http.StatusOK},
-		{"empty capture", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs", http.StatusOK},
-		{"repeated slash made by the route", "^/api(.*)", "http://127.0.0.1:8080/$1", "/api/x", http.StatusOK},
-		{"dot segment in the configured destination", "^/docs/(.*)", "http://127.0.0.1:8080/a/../docs/$1", "/docs/x", http.StatusOK},
+		{"dot segment made by the route", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs../private/x", http.StatusBadRequest, discovery.RTNone},
+		{"dot segment made after a prefix", "^/api(.*)", "http://127.0.0.1:8080/$1", "/api../private/x", http.StatusBadRequest, discovery.RTNone},
+		{"current segment made by the route", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs./x", http.StatusBadRequest, discovery.RTNone},
+		{"plain path", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs/x", http.StatusOK, discovery.RTNone},
+		{"dots inside a name", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs/..x/y..", http.StatusOK, discovery.RTNone},
+		{"empty capture", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs", http.StatusOK, discovery.RTNone},
+		{"repeated slash made by the route", "^/api(.*)", "http://127.0.0.1:8080/$1", "/api/x", http.StatusOK, discovery.RTNone},
+		{"dot segment in the configured destination", "^/docs/(.*)", "http://127.0.0.1:8080/a/../docs/$1", "/docs/x", http.StatusOK, discovery.RTNone},
 		{"dot segment added to the configured one", "^/docs/?(.*)", "http://127.0.0.1:8080/a/../docs/$1", "/docs../private/x",
-			http.StatusBadRequest},
+			http.StatusBadRequest, discovery.RTNone},
 		{"dot segment in the configured query", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1?a=/../", "/docs../private/x",
-			http.StatusBadRequest},
-		{"dot segment before the configured query", "^/shop/old$", "..?view=grid", "/shop/old", http.StatusOK},
+			http.StatusBadRequest, discovery.RTNone},
+		{"dot segment before the configured query", "^/shop/old$", "..?view=grid", "/shop/old", http.StatusOK, discovery.RTNone},
 		{"encoded dot segment in the configured destination", "^/docs/(.*)", "http://127.0.0.1:8080/a/%2e%2e/docs/$1", "/docs/x",
-			http.StatusOK},
+			http.StatusOK, discovery.RTNone},
+		{"dot segment in a redirect", "^/shop/old(/[^/]+)$", "..$1", "/shop/old/item", http.StatusOK, discovery.RTTemp},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			m := discovery.URLMapper{SrcMatch: *regexp.MustCompile(tt.src), Dst: tt.dst}
+			m := discovery.URLMapper{SrcMatch: *regexp.MustCompile(tt.src), Dst: tt.dst, RedirectType: tt.redirect}
 			matcherMock := &MatcherMock{MatchFunc: func(srv, src string) discovery.Matches {
 				return discovery.Matches{MatchType: discovery.MTProxy, Routes: []discovery.MatchedRoute{{
 					Destination: m.SrcMatch.ReplaceAllString(src, m.Dst), Alive: true, Mapper: m}}}
