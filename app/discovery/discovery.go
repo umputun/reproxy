@@ -361,7 +361,8 @@ func (s *Service) replaceHost(dest, srv, server string) string {
 // hostChanged reports whether text from the request path alters the host configured in dst, given dest, the
 // expansion of dst for src. Without a slash after the host, as in ^/api -> http://backend, the rest of the
 // path joins it, and /api@other or /api.other.com would go to another server. A group may still pick the
-// host when the configured text before it is incomplete, as in http://svc-$1 or http://$1.internal/$2.
+// host when the configured text before it is incomplete, as in http://svc-$1 or http://$1.internal/$2. Of
+// adjacent groups only the first one may, so $2 of http://svc-$1$2 has to be empty or start with a slash.
 // It looks at dst before host substitution, as a client can end its Host with a dot to look incomplete.
 func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 	scheme, host, ok := strings.Cut(dst, "//")
@@ -391,6 +392,8 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 			complete = token || !strings.ContainsAny(piece[len(piece)-1:], ".-_:")
 			continue
 		}
+		picks := !complete
+		complete = true // even after an empty group, as the client decides whether it is empty
 		text := string(re.ExpandString(nil, piece, src, loc))
 		if text == "" || ended {
 			continue
@@ -399,7 +402,7 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 		if name == "" {
 			return false // the path starts here
 		}
-		if complete || strings.Contains(name, "@") {
+		if !picks || strings.Contains(name, "@") {
 			return true
 		}
 		ended = slash
