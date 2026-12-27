@@ -49,15 +49,16 @@ func (o *OnlyFrom) Handler(next http.Handler) http.Handler {
 // matchRemoteIP returns true if request's ip matches any of ips in the list of allowedIPs.
 // allowedIPs can be defined as IP (like 192.168.1.12) or CIDR (192.168.0.0/16)
 func (o *OnlyFrom) matchRemoteIP(remoteIP string, allowedIPs []string) bool {
+	ip := net.ParseIP(remoteIP)
 	for _, allowedIP := range allowedIPs {
 		// check for ip prefix or CIDR
 		if _, cidrnet, err := net.ParseCIDR(allowedIP); err == nil {
-			if cidrnet.Contains(net.ParseIP(remoteIP)) {
+			if cidrnet.Contains(ip) {
 				return true
 			}
 		}
-		// check for ip match
-		if remoteIP == allowedIP {
+		// check for ip match, parsed as the same ipv6 address has several text forms
+		if allowed := net.ParseIP(allowedIP); allowed != nil && allowed.Equal(ip) {
 			return true
 		}
 	}
