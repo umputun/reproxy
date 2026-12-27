@@ -89,8 +89,9 @@ func (s *Server) routesCtrl() func(w http.ResponseWriter, r *http.Request) {
 				Destination: mp.Dst, MatchType: mp.MatchType.String(), Ping: mp.PingURL})
 		}
 		if s.AssetsLocation != "" {
-			res["*"] = append([]resp{{Server: "*", Provider: "system", MatchType: discovery.MTStatic.String(),
-				AssetsLocation: s.AssetsLocation, AssetsWebRoot: s.AssetsWebRoot}}, res["*"]...)
+			// listed last because the proxy serves these assets only when no route matched
+			res["*"] = append(res["*"], resp{Server: "*", Provider: "system", MatchType: discovery.MTStatic.String(),
+				AssetsLocation: s.AssetsLocation, AssetsWebRoot: s.AssetsWebRoot})
 		}
 		rest.RenderJSON(w, res)
 	}

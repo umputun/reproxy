@@ -114,6 +114,36 @@ func TestServer_controllers(t *testing.T) {
 	<-done
 }
 
+func TestServer_routesCtrlSystemAssetsLast(t *testing.T) {
+	inf := &InformerMock{
+		MappersFunc: func() []discovery.URLMapper {
+			return []discovery.URLMapper{
+				{Server: "*", MatchType: discovery.MTProxy, SrcMatch: *regexp.MustCompile("^/api/(.*)"),
+					Dst: "http://127.0.0.1:8080/$1", ProviderID: discovery.PIDocker},
+				{Server: "*", MatchType: discovery.MTProxy, SrcMatch: *regexp.MustCompile("^/(.*)"),
+					Dst: "http://127.0.0.2:8080/$1", ProviderID: discovery.PIDocker},
+			}
+		},
+	}
+	srv := Server{Informer: inf, AssetsWebRoot: "/", AssetsLocation: "/www"}
+
+	wr := httptest.NewRecorder()
+	srv.routesCtrl()(wr, httptest.NewRequest("GET", "/routes", http.NoBody))
+	require.Equal(t, http.StatusOK, wr.Code)
+
+	data := map[string][]struct {
+		Route          string `json:"route"`
+		Provider       string `json:"provider"`
+		AssetsLocation string `json:"assets_location"`
+	}{}
+	require.NoError(t, json.NewDecoder(wr.Body).Decode(&data))
+	require.Len(t, data["*"], 3)
+	assert.Equal(t, "^/api/(.*)", data["*"][0].Route)
+	assert.Equal(t, "^/(.*)", data["*"][1].Route)
+	assert.Equal(t, "system", data["*"][2].Provider)
+	assert.Equal(t, "/www", data["*"][2].AssetsLocation)
+}
+
 func TestMetrics_Middleware(t *testing.T) {
 	metrics := NewMetrics(MetricsConfig{})
 
