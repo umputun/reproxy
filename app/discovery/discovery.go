@@ -79,6 +79,7 @@ type MatchedRoute struct {
 	Destination string
 	Alive       bool
 	Mapper      URLMapper
+	HostChanged bool // text from the request path altered the host the route is configured with
 }
 
 // Provider defines sources of mappers
@@ -99,6 +100,8 @@ const (
 )
 
 var reGroup = regexp.MustCompile(`(^.*)/\(.*\)`) // capture regex group lil (anything) from src like /blah/foo/(.*)
+
+var reTrailingGroup = regexp.MustCompile(`\$(\w+|\{\w+\})$`)
 
 var reHostToken = regexp.MustCompile(`\$\{host\.\d+\}|\$\{host\}|\$host`)
 
@@ -287,12 +290,13 @@ func (s *Service) Match(srv, src string) (res Matches) {
 
 			switch m.MatchType {
 			case MTProxy:
-				dest := s.replaceHost(m.Dst, srv, m.Server) // host tokens first, before regex match
-				dest = m.SrcMatch.ReplaceAllString(src, dest)
+				tmpl := s.replaceHost(m.Dst, srv, m.Server) // host tokens first, before regex match
+				dest := m.SrcMatch.ReplaceAllString(src, tmpl)
 				if src != dest { // regex matched because dest changed after replacement
 					lastSrcMatch = m.SrcMatch.String()
 					res.MatchType = MTProxy
-					res.Routes = append(res.Routes, MatchedRoute{Destination: dest, Alive: m.IsAlive(), Mapper: m})
+					res.Routes = append(res.Routes, MatchedRoute{Destination: dest, Alive: m.IsAlive(), Mapper: m,
+						HostChanged: s.hostChanged(&m.SrcMatch, src, tmpl, dest)})
 				}
 			case MTStatic:
 				// src is the escaped request path, so compare it with the escaped form of the root
@@ -349,6 +353,42 @@ func (s *Service) replaceHost(dest, srv, server string) string {
 		}
 		return strings.ReplaceAll(val, "$", "$$")
 	})
+}
+
+// hostChanged reports whether text taken from the request path alters the host of dest, the expansion of
+// tmpl. Without a slash after the host, as in ^/api -> http://backend, the rest of the path joins it, and
+// /api@other or /api.other.com would go to another server. A group may still pick the host when the
+// configured text is incomplete without it, as in http://svc-$1 or http://$1.internal/$2.
+func (s *Service) hostChanged(re *regexp.Regexp, src, tmpl, dest string) bool {
+	scheme, rest, ok := strings.Cut(tmpl, "//")
+	if !ok || strings.Contains(scheme, "/") { // relative redirect
+		return strings.HasPrefix(dest, "//")
+	}
+	host := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		host = rest[:i]
+	}
+
+	group := reTrailingGroup.FindString(host)
+	if fixed := strings.TrimSuffix(host, group); group != "" && fixed != "" && !strings.ContainsAny(fixed[len(fixed)-1:], ".-_:") {
+		host, group = fixed, "" // the host is complete, so the group is the start of the path
+	}
+
+	loc := re.FindStringSubmatchIndex(src)
+	if loc == nil {
+		return false
+	}
+	host = string(re.ExpandString(nil, host, src, loc))
+	if group != "" {
+		host, _, _ = strings.Cut(host, "/")
+	}
+	if strings.ContainsAny(host, "/@") {
+		return true
+	}
+
+	prefix := src[:loc[0]] + string(re.ExpandString(nil, scheme, src, loc)) + "//" + host
+	tail, ok := strings.CutPrefix(dest, prefix)
+	return !ok || tail != "" && !strings.ContainsAny(tail[:1], "/?#")
 }
 
 // findMatchingMappers resolves srvName to its mappers. caller must hold s.lock.RLock for the s.mappers

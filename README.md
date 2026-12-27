@@ -38,7 +38,9 @@ Exact and `*.example.com` server names match the host case-insensitively and ign
 
 For convenience, requests with the trailing `/` and without regex groups expanded to `/(.*)`, and destinations in those cases expanded to `/$1`. I.e. `/api/` -> `http://127.0.0.1/service` will be translated to `^/api/(.*)` -> `http://127.0.0.1/service/$1`.
 
-Before route matching, reproxy rejects with 400 a request whose decoded path contains a `.` or `..` segment, repeated slashes (`//`), a `;` or a backslash. A single trailing slash is allowed.
+Before route matching, reproxy rejects with 400 a request whose decoded path contains a `.` or `..` segment, repeated slashes (`//`), a `;` or a backslash. A single trailing slash is allowed. A request with an opaque target, i.e. `GET http:some/path`, gets 400 too.
+
+After route matching, reproxy rejects with 400 a request whose path would change the host of the destination or add a `.` or `..` segment to its path. This matters for routes without a slash between the prefix and the rest of the path. For example, with `^/api` -> `http://backend:8080` the request to `/api/users` is proxied to `http://backend:8080/users`, and `/api@example.com/users` is rejected. The same applies to a group right after a complete host, as in `^/api(.*)` -> `http://backend:8080$1`: it has to be empty or start with `/`. A group can still select the host if the host is incomplete without it, i.e. `http://$1.internal/$2` or `http://svc-$1`. Such a group picks the server the request goes to, so capture only the expected names, i.e. `(users|orders)` rather than `(.*)`.
 
 The host substitution is supported in the destination URL. For example, `/files/${host}` will be replaced with the matched host name. `$host` (without braces) can also be used.
 

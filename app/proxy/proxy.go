@@ -385,6 +385,11 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 			h.Reporter.Report(w, http.StatusBadRequest)
 			return
 		}
+		// a target like "x:http://host/path" has an empty path to match, while the transport sends its opaque part
+		if r.URL.Opaque != "" {
+			h.Reporter.Report(w, http.StatusBadRequest)
+			return
+		}
 		// upstreams may normalize dot segments and repeated slashes to a resource protected by another route
 		if h.unsafePath(r.URL.Path) {
 			h.Reporter.Report(w, http.StatusBadRequest)
@@ -399,6 +404,12 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 			return
 		}
 
+		if match.HostChanged {
+			log.Printf("[WARN] request path changes the destination host of %s, rejected", match.Mapper.Dst)
+			h.Reporter.Report(w, http.StatusBadRequest)
+			return
+		}
+
 		ctx := context.WithValue(r.Context(), ctxMatch, match)        // set match info
 		ctx = context.WithValue(ctx, ctxMatchType, matches.MatchType) // set match type
 		ctx = context.WithValue(ctx, plugin.CtxMatch, match)          // set match info for plugin conductor
@@ -408,6 +419,12 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 			if err != nil {
 				log.Printf("[WARN] can't parse destination %s, %v", match.Destination, err)
 				h.Reporter.Report(w, http.StatusBadGateway)
+				return
+			}
+			// a route can join its own text and the request's to a dot segment the client didn't send,
+			// i.e. /docs../x with ^/docs/?(.*) -> /docs/$1. the ones configured in the destination are fine
+			if h.hasDotSegment(uu.Path) && !h.hasDotSegment(match.Mapper.Dst) {
+				h.Reporter.Report(w, http.StatusBadRequest)
 				return
 			}
 			ctx = context.WithValue(ctx, ctxURL, uu) // set destination url in request's context
@@ -440,6 +457,16 @@ func (h *Http) unsafePath(p string) bool {
 			return true
 		}
 		if seg == "" && i != len(segments)-1 {
+			return true
+		}
+	}
+	return false
+}
+
+// hasDotSegment reports whether p has a "." or ".." path segment
+func (h *Http) hasDotSegment(p string) bool {
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == "." || seg == ".." {
 			return true
 		}
 	}

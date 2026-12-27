@@ -592,6 +592,77 @@ func TestService_MatchStaticEscapedPrefix(t *testing.T) {
 	}
 }
 
+func TestService_MatchHostChanged(t *testing.T) {
+	tbl := []struct {
+		name, src, dst, path, host string
+		dest                       string
+		changed                    bool
+	}{
+		{name: "glued path", src: "^/api", dst: "http://backend:8080", path: "/api/x", dest: "http://backend:8080/x"},
+		{name: "glued nothing", src: "^/api", dst: "http://backend:8080", path: "/api", dest: "http://backend:8080"},
+		{name: "glued userinfo", src: "^/api", dst: "http://backend:8080", path: "/api@other/x",
+			dest: "http://backend:8080@other/x", changed: true},
+		{name: "glued domain", src: "^/api", dst: "http://backend", path: "/api.other.com/x",
+			dest: "http://backend.other.com/x", changed: true},
+		{name: "glued port", src: "^/api", dst: "http://backend", path: "/api:9000/x", dest: "http://backend:9000/x", changed: true},
+		{name: "glued digits of an ip", src: "^/api", dst: "http://10.0.0.5", path: "/api0/x", dest: "http://10.0.0.50/x", changed: true},
+		{name: "glued to a path", src: "^/api", dst: "http://backend/v1", path: "/api@other/x", dest: "http://backend/v1@other/x"},
+		{name: "group with slash", src: "^/api(.*)", dst: "http://backend$1", path: "/api/x", dest: "http://backend/x"},
+		{name: "empty group", src: "^/api(.*)", dst: "http://backend$1", path: "/api", dest: "http://backend"},
+		{name: "group with userinfo", src: "^/api(.*)", dst: "http://backend$1", path: "/api@other/x",
+			dest: "http://backend@other/x", changed: true},
+		{name: "group with domain", src: "^/api(.*)", dst: "http://backend${1}", path: "/api.other.com/x",
+			dest: "http://backend.other.com/x", changed: true},
+		{name: "group in at form", src: "^/api(.*)", dst: "http://backend@1", path: "/api.other.com/x",
+			dest: "http://backend.other.com/x", changed: true},
+		{name: "group after slash", src: "^/api/(.*)", dst: "http://backend/$1", path: "/api/@other/x", dest: "http://backend/@other/x"},
+		{name: "extended route", src: "/api/", dst: "http://backend", path: "/api/@other/x", dest: "http://backend/@other/x"},
+		{name: "host from group", src: "^/([a-z]+)/(.*)", dst: "http://$1.internal/$2", path: "/svc/x", dest: "http://svc.internal/x"},
+		{name: "host suffix from group", src: "^/(.*)", dst: "http://svc-$1", path: "/foo/x", dest: "http://svc-foo/x"},
+		{name: "whole host from group", src: "^/(.*)", dst: "http://$1", path: "/some.com/x", dest: "http://some.com/x"},
+		{name: "host group then path group", src: "^/([a-z]+)(/.*)", dst: "http://$1$2", path: "/svc/x", dest: "http://svc/x"},
+		{name: "host group drops the suffix", src: "^/(.*)", dst: "http://$1.internal", path: "/other.com/x",
+			dest: "http://other.com/x.internal", changed: true},
+		{name: "host group with userinfo", src: "^/([^/]+)/(.*)", dst: "http://svc-$1/$2", path: "/x@other/y",
+			dest: "http://svc-x@other/y", changed: true},
+		{name: "host token", src: "^/api", dst: "https://$host", path: "/api/x", host: "example.com", dest: "https://example.com/x"},
+		{name: "glued to host token", src: "^/api", dst: "https://$host", path: "/api.other.com/x", host: "example.com",
+			dest: "https://example.com.other.com/x", changed: true},
+		{name: "redirect", src: "^/old", dst: "@301 https://new.example.com", path: "/old/x", dest: "https://new.example.com/x"},
+		{name: "redirect to other host", src: "^/old", dst: "@301 https://new.example.com", path: "/old@other/x",
+			dest: "https://new.example.com@other/x", changed: true},
+		{name: "relative redirect", src: "^/old/(.*)", dst: "@302 /new/$1", path: "/old/x", dest: "/new/x"},
+		{name: "relative redirect turned into a host", src: "^/old(.*)", dst: "@302 /$1", path: "/old/other.com/x",
+			dest: "//other.com/x", changed: true},
+		{name: "url inside a relative redirect", src: "^/old/(.*)", dst: "@302 /web/http://some.com$1", path: "/old/x",
+			dest: "/web/http://some.comx"},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &ProviderMock{
+				EventsFunc: func(ctx context.Context) <-chan ProviderID {
+					res := make(chan ProviderID, 1)
+					res <- PIFile
+					return res
+				},
+				ListFunc: func() ([]URLMapper, error) {
+					return []URLMapper{{Server: "*", SrcMatch: *regexp.MustCompile(tt.src), Dst: tt.dst, ProviderID: PIFile}}, nil
+				},
+			}
+			svc := NewService([]Provider{p}, time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			require.ErrorIs(t, svc.Run(ctx), context.DeadlineExceeded)
+
+			res := svc.Match(tt.host, tt.path)
+			require.Len(t, res.Routes, 1)
+			assert.Equal(t, tt.dest, res.Routes[0].Destination)
+			assert.Equal(t, tt.changed, res.Routes[0].HostChanged)
+		})
+	}
+}
+
 func TestService_MatchConcurrent(t *testing.T) {
 	mockProvider := &ProviderMock{
 		EventsFunc: func(ctx context.Context) <-chan ProviderID {
