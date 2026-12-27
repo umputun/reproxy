@@ -1500,6 +1500,13 @@ func TestHttp_matchHandlerUnsafeDestination(t *testing.T) {
 		{"empty capture", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs", http.StatusOK},
 		{"repeated slash made by the route", "^/api(.*)", "http://127.0.0.1:8080/$1", "/api/x", http.StatusOK},
 		{"dot segment in the configured destination", "^/docs/(.*)", "http://127.0.0.1:8080/a/../docs/$1", "/docs/x", http.StatusOK},
+		{"dot segment added to the configured one", "^/docs/?(.*)", "http://127.0.0.1:8080/a/../docs/$1", "/docs../private/x",
+			http.StatusBadRequest},
+		{"dot segment in the configured query", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1?a=/../", "/docs../private/x",
+			http.StatusBadRequest},
+		{"dot segment before the configured query", "^/shop/old$", "..?view=grid", "/shop/old", http.StatusOK},
+		{"encoded dot segment in the configured destination", "^/docs/(.*)", "http://127.0.0.1:8080/a/%2e%2e/docs/$1", "/docs/x",
+			http.StatusOK},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {

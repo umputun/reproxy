@@ -423,7 +423,8 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 			}
 			// a route can join its own text and the request's to a dot segment the client didn't send,
 			// i.e. /docs../x with ^/docs/?(.*) -> /docs/$1. the ones configured in the destination are fine
-			if h.hasDotSegment(uu.Path) && !h.hasDotSegment(match.Mapper.Dst) {
+			if h.dotSegments(uu.Path) > h.dotSegments(h.destinationPath(match.Mapper.Dst)) {
+				log.Printf("[WARN] request path adds a dot segment to destination %s, rejected", match.Mapper.Dst)
 				h.Reporter.Report(w, http.StatusBadRequest)
 				return
 			}
@@ -463,14 +464,26 @@ func (h *Http) unsafePath(p string) bool {
 	return false
 }
 
-// hasDotSegment reports whether p has a "." or ".." path segment
-func (h *Http) hasDotSegment(p string) bool {
+// dotSegments returns the number of "." and ".." segments in p
+func (h *Http) dotSegments(p string) (count int) {
 	for seg := range strings.SplitSeq(p, "/") {
 		if seg == "." || seg == ".." {
-			return true
+			count++
 		}
 	}
-	return false
+	return count
+}
+
+// destinationPath returns the configured destination decoded and without the query and fragment. It is not a
+// valid url before the groups are expanded, so url.Parse can fail on it, i.e. on http://backend:8080$1
+func (h *Http) destinationPath(dst string) string {
+	if i := strings.IndexAny(dst, "?#"); i >= 0 {
+		dst = dst[:i]
+	}
+	if res, err := url.PathUnescape(dst); err == nil {
+		return res
+	}
+	return dst
 }
 
 func (h *Http) assetsHandler() http.HandlerFunc {
