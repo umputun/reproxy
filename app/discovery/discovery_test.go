@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1609,5 +1610,28 @@ func TestHostName(t *testing.T) {
 		t.Run(tt.host, func(t *testing.T) {
 			assert.Equal(t, tt.want, HostName(tt.host))
 		})
+	}
+}
+
+func TestService_MappersKeepsRouteOrder(t *testing.T) {
+	// a sort that isn't stable reorders equal elements once there are 13 or more
+	lst := make([]URLMapper, 0, 40)
+	for i := range 40 {
+		provider := PIStatic
+		if i%2 == 1 {
+			provider = PIFile
+		}
+		lst = append(lst, URLMapper{Server: "example.com", SrcMatch: *regexp.MustCompile(fmt.Sprintf("^/r%02d/(.*)", i)),
+			Dst: "http://127.0.0.1:8080/$1", MatchType: MTProxy, ProviderID: provider})
+	}
+	svc := &Service{mappers: map[string][]URLMapper{"example.com": lst}}
+
+	got := map[ProviderID][]string{}
+	for _, m := range svc.Mappers() {
+		got[m.ProviderID] = append(got[m.ProviderID], m.SrcMatch.String())
+	}
+	for _, provider := range []ProviderID{PIStatic, PIFile} {
+		require.Len(t, got[provider], 20)
+		assert.True(t, slices.IsSorted(got[provider]), "%s routes: %v", provider, got[provider])
 	}
 }
