@@ -79,6 +79,7 @@ type MatchedRoute struct {
 	Destination string
 	Alive       bool
 	Mapper      URLMapper
+	HostChanged bool // text from the request path altered the host the route is configured with
 }
 
 // Provider defines sources of mappers
@@ -101,6 +102,11 @@ const (
 var reGroup = regexp.MustCompile(`(^.*)/\(.*\)`) // capture regex group lil (anything) from src like /blah/foo/(.*)
 
 var reHostToken = regexp.MustCompile(`\$\{host\.\d+\}|\$\{host\}|\$host`)
+
+// reHostPiece splits the host of a destination to host tokens, route groups and the text between them
+var reHostPiece = regexp.MustCompile(reHostToken.String() + `|\$\w+|\$\{\w+\}|[^$]+|\$`)
+
+var reScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 
 // MatchType defines the type of mapper (rule)
 type MatchType int
@@ -292,7 +298,8 @@ func (s *Service) Match(srv, src string) (res Matches) {
 				if src != dest { // regex matched because dest changed after replacement
 					lastSrcMatch = m.SrcMatch.String()
 					res.MatchType = MTProxy
-					res.Routes = append(res.Routes, MatchedRoute{Destination: dest, Alive: m.IsAlive(), Mapper: m})
+					res.Routes = append(res.Routes, MatchedRoute{Destination: dest, Alive: m.IsAlive(), Mapper: m,
+						HostChanged: s.hostChanged(&m.SrcMatch, src, m.Dst, dest)})
 				}
 			case MTStatic:
 				// src is the escaped request path, so compare it with the escaped form of the root
@@ -349,6 +356,55 @@ func (s *Service) replaceHost(dest, srv, server string) string {
 		}
 		return strings.ReplaceAll(val, "$", "$$")
 	})
+}
+
+// hostChanged reports whether text from the request path alters the host configured in dst, given dest, the
+// expansion of dst for src. Without a slash after the host, as in ^/api -> http://backend, the rest of the
+// path joins it, and /api@other or /api.other.com would go to another server. A group may still pick the
+// host when the configured text before it is incomplete, as in http://svc-$1 or http://$1.internal/$2.
+// It looks at dst before host substitution, as a client can end its Host with a dot to look incomplete.
+func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
+	scheme, host, ok := strings.Cut(dst, "//")
+	if !ok || strings.Contains(scheme, "/") { // relative redirect or a scheme without a host
+		return strings.HasPrefix(dest, "//") || reScheme.MatchString(dest) && !reScheme.MatchString(dst)
+	}
+	loc := re.FindStringSubmatchIndex(src)
+	if len(loc) == 0 || loc[0] > 0 { // dest starts with a part of the path, so it has no host at all
+		return false
+	}
+	if _, after, _ := strings.Cut(dest, "//"); strings.HasPrefix(after, "/") {
+		return true // no host left, and browsers open https:///other.com as https://other.com
+	}
+	rest := src[loc[1]:] // the unmatched part of the path follows dst
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host, rest = host[:i], ""
+	}
+
+	complete := false // the host needs nothing from the path
+	ended := false    // a group picked the host and went on to the path, as foo/bar does in http://svc-$1
+	for _, piece := range reHostPiece.FindAllString(host, -1) {
+		token := reHostToken.MatchString(piece)
+		if token || piece[0] != '$' {
+			if ended {
+				return true // the configured end of the host became a part of the path
+			}
+			complete = token || !strings.ContainsAny(piece[len(piece)-1:], ".-_:")
+			continue
+		}
+		text := string(re.ExpandString(nil, piece, src, loc))
+		if text == "" || ended {
+			continue
+		}
+		name, _, slash := strings.Cut(text, "/")
+		if name == "" {
+			return false // the path starts here
+		}
+		if complete || strings.Contains(name, "@") {
+			return true
+		}
+		ended = slash
+	}
+	return !ended && rest != "" && rest[0] != '/' // unlike a group, the rest never picks the host
 }
 
 // findMatchingMappers resolves srvName to its mappers. caller must hold s.lock.RLock for the s.mappers

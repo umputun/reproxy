@@ -385,6 +385,11 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 			h.Reporter.Report(w, http.StatusBadRequest)
 			return
 		}
+		// a target like "x:http://host/path" has an empty path to match, while the transport sends its opaque part
+		if r.URL.Opaque != "" {
+			h.Reporter.Report(w, http.StatusBadRequest)
+			return
+		}
 		// upstreams may normalize dot segments and repeated slashes to a resource protected by another route
 		if h.unsafePath(r.URL.Path) {
 			h.Reporter.Report(w, http.StatusBadRequest)
@@ -399,6 +404,12 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 			return
 		}
 
+		if match.HostChanged {
+			log.Printf("[WARN] request path changes the destination host of %s, rejected", match.Mapper.Dst)
+			h.Reporter.Report(w, http.StatusBadRequest)
+			return
+		}
+
 		ctx := context.WithValue(r.Context(), ctxMatch, match)        // set match info
 		ctx = context.WithValue(ctx, ctxMatchType, matches.MatchType) // set match type
 		ctx = context.WithValue(ctx, plugin.CtxMatch, match)          // set match info for plugin conductor
@@ -408,6 +419,15 @@ func (h *Http) matchHandler(next http.Handler) http.Handler {
 			if err != nil {
 				log.Printf("[WARN] can't parse destination %s, %v", match.Destination, err)
 				h.Reporter.Report(w, http.StatusBadGateway)
+				return
+			}
+			// a route can join its own text and the request's to a dot segment the client didn't send,
+			// i.e. /docs../x with ^/docs/?(.*) -> /docs/$1. the ones configured in the destination are fine. a client
+			// follows a redirect with a new request, checked on its own
+			if match.Mapper.RedirectType == discovery.RTNone &&
+				h.dotSegments(uu.Path) > h.dotSegments(h.destinationPath(match.Mapper.Dst)) {
+				log.Printf("[WARN] request path adds a dot segment to destination %s, rejected", match.Mapper.Dst)
+				h.Reporter.Report(w, http.StatusBadRequest)
 				return
 			}
 			ctx = context.WithValue(ctx, ctxURL, uu) // set destination url in request's context
@@ -444,6 +464,28 @@ func (h *Http) unsafePath(p string) bool {
 		}
 	}
 	return false
+}
+
+// dotSegments returns the number of "." and ".." segments in p
+func (h *Http) dotSegments(p string) (count int) {
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == "." || seg == ".." {
+			count++
+		}
+	}
+	return count
+}
+
+// destinationPath returns the configured destination decoded and without the query and fragment. It is not a
+// valid url before the groups are expanded, so url.Parse can fail on it, i.e. on http://backend:8080$1
+func (h *Http) destinationPath(dst string) string {
+	if i := strings.IndexAny(dst, "?#"); i >= 0 {
+		dst = dst[:i]
+	}
+	if res, err := url.PathUnescape(dst); err == nil {
+		return res
+	}
+	return dst
 }
 
 func (h *Http) assetsHandler() http.HandlerFunc {

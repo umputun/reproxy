@@ -38,7 +38,9 @@ Exact and `*.example.com` server names match the host case-insensitively and ign
 
 For convenience, requests with the trailing `/` and without regex groups expanded to `/(.*)`, and destinations in those cases expanded to `/$1`. I.e. `/api/` -> `http://127.0.0.1/service` will be translated to `^/api/(.*)` -> `http://127.0.0.1/service/$1`.
 
-Before route matching, reproxy rejects with 400 a request whose decoded path contains a `.` or `..` segment, repeated slashes (`//`), a `;` or a backslash. A single trailing slash is allowed.
+Before route matching, reproxy rejects with 400 a request whose decoded path contains a `.` or `..` segment, repeated slashes (`//`), a `;` or a backslash. A single trailing slash is allowed. A request with an opaque target, i.e. `GET http:some/path`, gets 400 too.
+
+After route matching, reproxy rejects with 400 a request whose path would change the host of the destination or, unless the route is a redirect, add a `.` or `..` segment to its path. This matters for routes without a slash between the prefix and the rest of the path. For example, with `^/api` -> `http://backend:8080` the request to `/api/users` is proxied to `http://backend:8080/users`, and `/api@example.com/users` is rejected. The same applies to a group right after a complete host, as in `^/api(.*)` -> `http://backend:8080$1`: it has to be empty or start with `/`. A group can still select the host if the host text before it is incomplete, which means empty or ending with `.`, `-`, `_` or `:`, i.e. `http://$1.internal/$2` or `http://svc-$1`. Such a group picks the server the request goes to, so capture only the expected names, i.e. `(users|orders)` rather than `(.*)`.
 
 The host substitution is supported in the destination URL. For example, `/files/${host}` will be replaced with the matched host name. `$host` (without braces) can also be used.
 
@@ -426,7 +428,7 @@ Reproxy allows to define system level max req/sec value for the overall system a
 
 The user is identified by the client address, the same one reproxy sends in `X-Real-IP` (see [client address and forwarded headers](#client-address-and-forwarded-headers)), so a client can't escape the limit by changing `X-Forwarded-For` or `X-Real-IP`. Limits are checked before global and per-route basic auth, so requests with wrong credentials count against them too.
 
-User activity limited for both matched and unmatched routes. All unmatched routes considered as a "single destination group" and get a common limiter which is `rate*3`. It means if 10 (req/sec) defined with `--throttle.user=10` the end user will be able to perform up to 30 request pers second for either static assets or unmatched routes. For matched routes this limiter maintained per destination (route), i.e. request proxied to s1.example.com/api will allow 10 r/s and the request proxied to s2.example.com will allow another 10 r/s.
+User activity limited for both matched and unmatched routes. All unmatched routes considered as a "single destination group" and get a common limiter which is `rate*3`. It means if 10 (req/sec) defined with `--throttle.user=10` the end user will be able to perform up to 30 request pers second for either static assets or unmatched routes. For matched routes this limiter maintained per destination (route), i.e. request proxied to s1.example.com/api will allow 10 r/s and the request proxied to s2.example.com will allow another 10 r/s. The limit state of a client address expires in a minute, so a client staying at the limit gets one extra burst per minute. Expired entries are replaced as new clients arrive, so memory is bounded by the busiest minute.
 
 ### Per-route timeout and throttle
 
@@ -510,7 +512,7 @@ The check uses the same client address reproxy sends to the backend in `X-Real-I
 
 The core functionality of reproxy can be extended with external plugins. Each plugin is an independent process/container implementing [rpc server](https://golang.org/pkg/net/rpc/). Plugins are registered with reproxy conductor and added to the chain of the middlewares. Each plugin receives the request as route matching saw it, with headers and all matching route info, and responds with the headers and the status code. Any status code >= 400 treated as an error response and terminates flow immediately with the proxy error. There are two types of headers plugins can set:
 
-- `HeadersIn` - incoming headers. Those will be sent to the proxied url
+- `HeadersIn` - incoming headers. Those will be sent to the proxied url, even if the client lists them in its `Connection` header
 - `HeadersOut` - outgoing headers. Will be sent back to the client 
 
 The request fields describe the request the way route matching saw it:

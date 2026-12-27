@@ -15,11 +15,13 @@ import (
 	"net/textproto"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -833,6 +835,37 @@ func Test_limiterUserHandler_ClientAddress(t *testing.T) {
 				assert.Equal(t, tt.want, got)
 			})
 		}
+	}
+}
+
+func Test_limiterUserHandler_forgetsIdleClients(t *testing.T) {
+	const clients, rounds = 5000, 10
+	for _, routeRate := range []int{0, 1} {
+		t.Run("route rate "+strconv.Itoa(routeRate), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				handler := limiterUserHandler(1, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+				match := discovery.MatchedRoute{Mapper: discovery.URLMapper{Dst: "http://up", Throttle: routeRate}}
+				heap := func() uint64 {
+					var ms runtime.MemStats
+					runtime.GC()
+					runtime.ReadMemStats(&ms)
+					return ms.HeapAlloc
+				}
+				before := heap()
+				for i := range clients * rounds {
+					req := httptest.NewRequest("GET", "/", http.NoBody)
+					req.RemoteAddr = fmt.Sprintf("[2001:db8::%x:%x]:1234", i>>16, i&0xffff)
+					req = req.WithContext(context.WithValue(req.Context(), ctxMatch, match))
+					handler.ServeHTTP(httptest.NewRecorder(), req)
+					if i%clients == clients-1 {
+						time.Sleep(time.Hour)
+					}
+				}
+				grown := int64(heap()) - int64(before) //nolint:gosec // heap sizes are far below the int64 limit
+				runtime.KeepAlive(handler)
+				assert.Less(t, grown, int64(8<<20), "limiter keeps the clients of all rounds")
+			})
+		})
 	}
 }
 

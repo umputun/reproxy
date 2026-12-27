@@ -156,6 +156,7 @@ func (c *Conductor) Middleware(next http.Handler) http.Handler {
 			}
 
 			setHeaders(r.Header, reply.HeadersIn, reply.OverrideHeadersIn)
+			c.keepHeaders(r.Header, reply.HeadersIn)
 			setHeaders(w.Header(), reply.HeadersOut, reply.OverrideHeadersOut)
 
 			if reply.StatusCode >= 400 {
@@ -166,6 +167,30 @@ func (c *Conductor) Middleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// keepHeaders takes the names of the headers set by a plugin out of the Connection header. The proxy drops
+// every header listed there, so a client could remove them from the upstream request.
+func (c *Conductor) keepHeaders(h, set http.Header) {
+	if len(set) == 0 || len(h.Values("Connection")) == 0 {
+		return
+	}
+	names := make(map[string]bool, len(set))
+	for k := range set {
+		names[http.CanonicalHeaderKey(k)] = true
+	}
+	delete(names, "Upgrade") // websockets need it listed
+
+	var kept []string
+	for token := range strings.SplitSeq(strings.Join(h.Values("Connection"), ","), ",") {
+		if token = strings.TrimSpace(token); token != "" && !names[http.CanonicalHeaderKey(token)] {
+			kept = append(kept, token)
+		}
+	}
+	h.Del("Connection")
+	if len(kept) > 0 {
+		h.Set("Connection", strings.Join(kept, ", "))
+	}
 }
 
 // makeRequest creates plugin request from http.Request

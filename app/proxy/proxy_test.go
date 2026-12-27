@@ -1459,6 +1459,93 @@ func TestHttp_matchHandlerUnsafePath(t *testing.T) {
 	}
 }
 
+func TestHttp_matchHandlerOpaqueTarget(t *testing.T) {
+	matcherMock := &MatcherMock{MatchFunc: func(srv, src string) discovery.Matches {
+		return discovery.Matches{MatchType: discovery.MTProxy, Routes: []discovery.MatchedRoute{{
+			Destination: "http://127.0.0.1:8080" + src, Alive: true,
+			Mapper: discovery.URLMapper{SrcMatch: *regexp.MustCompile("(.*)"), Dst: "http://127.0.0.1:8080$1"},
+		}}}
+	}}
+	h := Http{Matcher: matcherMock, LBSelector: &FailoverSelector{}, Reporter: &ErrorReporter{Nice: false}}
+	for target, code := range map[string]int{
+		"x:http://127.0.0.1:8080/private/x": http.StatusBadRequest,
+		"http:private/x":                    http.StatusBadRequest,
+		"http://example.com/api/x":          http.StatusOK,
+		"/api/x:y":                          http.StatusOK,
+		"/api/x?u=x:http://example.com":     http.StatusOK,
+	} {
+		t.Run(target, func(t *testing.T) {
+			reached := false
+			handler := h.matchHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
+			req, err := http.ReadRequest(bufio.NewReader(strings.NewReader("GET " + target + " HTTP/1.1\r\nHost: example.com\r\n\r\n")))
+			require.NoError(t, err)
+			wr := httptest.NewRecorder()
+			handler.ServeHTTP(wr, req)
+			assert.Equal(t, code, wr.Code)
+			assert.Equal(t, code == http.StatusOK, reached)
+		})
+	}
+}
+
+func TestHttp_matchHandlerUnsafeDestination(t *testing.T) {
+	tbl := []struct {
+		name, src, dst, target string
+		code                   int
+		redirect               discovery.RedirectType
+	}{
+		{"dot segment made by the route", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs../private/x", http.StatusBadRequest, discovery.RTNone},
+		{"dot segment made after a prefix", "^/api(.*)", "http://127.0.0.1:8080/$1", "/api../private/x", http.StatusBadRequest, discovery.RTNone},
+		{"current segment made by the route", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs./x", http.StatusBadRequest, discovery.RTNone},
+		{"plain path", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs/x", http.StatusOK, discovery.RTNone},
+		{"dots inside a name", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs/..x/y..", http.StatusOK, discovery.RTNone},
+		{"empty capture", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1", "/docs", http.StatusOK, discovery.RTNone},
+		{"repeated slash made by the route", "^/api(.*)", "http://127.0.0.1:8080/$1", "/api/x", http.StatusOK, discovery.RTNone},
+		{"dot segment in the configured destination", "^/docs/(.*)", "http://127.0.0.1:8080/a/../docs/$1", "/docs/x", http.StatusOK, discovery.RTNone},
+		{"dot segment added to the configured one", "^/docs/?(.*)", "http://127.0.0.1:8080/a/../docs/$1", "/docs../private/x",
+			http.StatusBadRequest, discovery.RTNone},
+		{"dot segment in the configured query", "^/docs/?(.*)", "http://127.0.0.1:8080/docs/$1?a=/../", "/docs../private/x",
+			http.StatusBadRequest, discovery.RTNone},
+		{"dot segment before the configured query", "^/shop/old$", "..?view=grid", "/shop/old", http.StatusOK, discovery.RTNone},
+		{"encoded dot segment in the configured destination", "^/docs/(.*)", "http://127.0.0.1:8080/a/%2e%2e/docs/$1", "/docs/x",
+			http.StatusOK, discovery.RTNone},
+		{"dot segment in a redirect", "^/shop/old(/[^/]+)$", "..$1", "/shop/old/item", http.StatusOK, discovery.RTTemp},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			m := discovery.URLMapper{SrcMatch: *regexp.MustCompile(tt.src), Dst: tt.dst, RedirectType: tt.redirect}
+			matcherMock := &MatcherMock{MatchFunc: func(srv, src string) discovery.Matches {
+				return discovery.Matches{MatchType: discovery.MTProxy, Routes: []discovery.MatchedRoute{{
+					Destination: m.SrcMatch.ReplaceAllString(src, m.Dst), Alive: true, Mapper: m}}}
+			}}
+			h := Http{Matcher: matcherMock, LBSelector: &FailoverSelector{}, Reporter: &ErrorReporter{Nice: false}}
+			reached := false
+			handler := h.matchHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
+			wr := httptest.NewRecorder()
+			handler.ServeHTTP(wr, httptest.NewRequest("GET", tt.target, http.NoBody))
+			assert.Equal(t, tt.code, wr.Code)
+			assert.Equal(t, tt.code == http.StatusOK, reached)
+		})
+	}
+}
+
+func TestHttp_matchHandlerHostChanged(t *testing.T) {
+	for _, changed := range []bool{true, false} {
+		t.Run(strconv.FormatBool(changed), func(t *testing.T) {
+			matcherMock := &MatcherMock{MatchFunc: func(srv, src string) discovery.Matches {
+				return discovery.Matches{MatchType: discovery.MTProxy, Routes: []discovery.MatchedRoute{
+					{Destination: "http://127.0.0.1:8080/x", Alive: true, HostChanged: changed}}}
+			}}
+			h := Http{Matcher: matcherMock, LBSelector: &FailoverSelector{}, Reporter: &ErrorReporter{Nice: false}}
+			reached := false
+			handler := h.matchHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
+			wr := httptest.NewRecorder()
+			handler.ServeHTTP(wr, httptest.NewRequest("GET", "/api/x", http.NoBody))
+			assert.Equal(t, !changed, reached)
+			assert.Equal(t, changed, wr.Code == http.StatusBadRequest)
+		})
+	}
+}
+
 func TestHttp_discoveredServers(t *testing.T) {
 	calls := 0
 	m := &MatcherMock{ServersFunc: func() []string {
