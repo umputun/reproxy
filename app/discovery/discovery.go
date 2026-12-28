@@ -483,7 +483,7 @@ func (s *Service) Servers() (servers []string) {
 	return servers
 }
 
-// Mappers return list of all mappers sorted by provider, routes of a server keep the order they are matched in
+// Mappers return list of all mappers sorted by server, routes of a server keep the order they are matched in
 func (s *Service) Mappers() (mappers []URLMapper) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
@@ -491,7 +491,7 @@ func (s *Service) Mappers() (mappers []URLMapper) {
 		mappers = append(mappers, m...)
 	}
 	sort.SliceStable(mappers, func(i, j int) bool {
-		return mappers[i].ProviderID < mappers[j].ProviderID
+		return mappers[i].Server < mappers[j].Server
 	})
 	return mappers
 }
