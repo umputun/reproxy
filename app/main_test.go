@@ -71,7 +71,20 @@ func Test_Main(t *testing.T) {
 	}()
 
 	waitForHTTPServerStart(port)
-	time.Sleep(time.Second)
+	{
+		// requests sent before discovery publishes the routes get 502
+		client := http.Client{Timeout: time.Second}
+		require.Eventually(t, func() bool {
+			resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/routes", mgmtPort))
+			if err != nil {
+				return false
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			return err == nil && resp.StatusCode == http.StatusOK &&
+				strings.Contains(string(body), `"/svc1/(.*)"`) && strings.Contains(string(body), `"/svc2/(.*)"`)
+		}, 10*time.Second, 50*time.Millisecond, "static routes are not listed")
+	}
 
 	{
 		resp, err := http.Get(fmt.Sprintf("http://localhost:%d/ping", port))
