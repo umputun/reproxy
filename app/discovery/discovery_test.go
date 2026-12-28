@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,12 +65,13 @@ func TestService_Run(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	mappers := svc.Mappers()
-	assert.Len(t, mappers, 3)
-	assert.Equal(t, PIDocker, mappers[0].ProviderID)
-	assert.Equal(t, "localhost", mappers[0].Server)
-	assert.Equal(t, "/api/svc3/xyz", mappers[0].SrcMatch.String())
-	assert.Equal(t, "http://127.0.0.3:8080/blah3/xyz", mappers[0].Dst)
-	assert.Equal(t, []string{"127.0.0.1"}, mappers[0].OnlyFromIPs)
+	require.Len(t, mappers, 3)
+	idx := slices.IndexFunc(mappers, func(m URLMapper) bool { return m.Server == "localhost" })
+	require.NotEqual(t, -1, idx, "no route for localhost")
+	assert.Equal(t, PIDocker, mappers[idx].ProviderID)
+	assert.Equal(t, "/api/svc3/xyz", mappers[idx].SrcMatch.String())
+	assert.Equal(t, "http://127.0.0.3:8080/blah3/xyz", mappers[idx].Dst)
+	assert.Equal(t, []string{"127.0.0.1"}, mappers[idx].OnlyFromIPs)
 
 	assert.Len(t, p1.EventsCalls(), 1)
 	assert.Len(t, p2.EventsCalls(), 1)
@@ -1742,4 +1744,23 @@ func TestHostName(t *testing.T) {
 			assert.Equal(t, tt.want, HostName(tt.host))
 		})
 	}
+}
+
+func TestService_MappersKeepsRouteOrder(t *testing.T) {
+	// static and docker routes alternate, and a sort that isn't stable reorders equal elements once there are 13 or more
+	routes := func(server string) (res []URLMapper) {
+		for i := range 40 {
+			provider := PIStatic
+			if i%2 == 1 {
+				provider = PIDocker
+			}
+			res = append(res, URLMapper{Server: server, SrcMatch: *regexp.MustCompile(fmt.Sprintf("^/r%02d/(.*)", i)),
+				Dst: "http://127.0.0.1:8080/$1", MatchType: MTProxy, ProviderID: provider})
+		}
+		return res
+	}
+	first, second := routes("a.example.com"), routes("b.example.com")
+	svc := &Service{mappers: map[string][]URLMapper{"b.example.com": second, "a.example.com": first}}
+
+	assert.Equal(t, append(slices.Clone(first), second...), svc.Mappers())
 }
