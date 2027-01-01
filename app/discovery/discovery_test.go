@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -596,9 +597,9 @@ func TestService_MatchStaticEscapedPrefix(t *testing.T) {
 
 func TestService_MatchHostChanged(t *testing.T) {
 	tbl := []struct {
-		name, src, dst, path, host string
-		dest                       string
-		changed                    bool
+		name, server, src, dst, path, host string
+		dest                               string
+		changed                            bool
 	}{
 		{name: "glued path", src: "^/api", dst: "http://backend:8080", path: "/api/x", dest: "http://backend:8080/x"},
 		{name: "glued nothing", src: "^/api", dst: "http://backend:8080", path: "/api", dest: "http://backend:8080"},
@@ -633,6 +634,31 @@ func TestService_MatchHostChanged(t *testing.T) {
 		{name: "two path groups", src: `^/api(/v\d+)?(/.*)$`, dst: "http://backend$1$2", path: "/api/v1/x", dest: "http://backend/v1/x"},
 		{name: "two path groups, first empty", src: `^/api(/v\d+)?(/.*)$`, dst: "http://backend$1$2", path: "/api/x",
 			dest: "http://backend/x"},
+		{name: "text after two path groups, first empty", src: `^/api(/v\d+)?(/.*)$`, dst: "http://backend$1$2.html", path: "/api/x",
+			dest: "http://backend/x.html"},
+		{name: "host group, path group moves the suffix", src: "^/([^/]+)(.*)$", dst: "http://$1$2.internal", path: "/other.com/x",
+			dest: "http://other.com/x.internal", changed: true},
+		{name: "host group, empty path group keeps the suffix", src: "^/([^/]+)(.*)$", dst: "http://$1$2.internal", path: "/svc",
+			dest: "http://svc.internal"},
+		{name: "host group after text, path group moves the suffix", src: "^/([^/]+)(.*)$", dst: "http://svc-$1$2.internal",
+			path: "/a.other.com/x", dest: "http://svc-a.other.com/x.internal", changed: true},
+		{name: "host group with dot, path group moves the suffix", src: "^/([^/]+)(.*)$", dst: "http://$1.$2.internal",
+			path: "/other.com/x", dest: "http://other.com./x.internal", changed: true},
+		{name: "host group, path group moves a host token", src: "^/([^/]+)(.*)$", dst: "http://$1$2.$host", path: "/other.com/x",
+			host: "example.com", dest: "http://other.com/x.example.com", changed: true},
+		{name: "redirect, path group moves the suffix", src: "^/go/([^/]+)(.*)$", dst: "@302 https://$1$2.example.com",
+			path: "/go/other.com/x", dest: "https://other.com/x.example.com", changed: true},
+		{name: "host group with configured suffix, text after a path group", src: "^/([a-z]+)(/.*)$", dst: "http://$1.internal$2.html",
+			path: "/svc/x", dest: "http://svc.internal/x.html"},
+		{name: "server group, path group moves the suffix", server: `^(.*)\.example\.com$`, src: "^/api(.*)$",
+			dst: "http://${host.1}$1.internal", path: "/api/x", host: "other.com.example.com", dest: "http://other.com/x.internal",
+			changed: true},
+		{name: "server group and path group", server: `^(.*)\.example\.com$`, src: "^/api(.*)$", dst: "http://${host.1}$1",
+			path: "/api/x", host: "svc.example.com", dest: "http://svc/x"},
+		{name: "server group with configured suffix, text after a path group", server: `^(.*)\.example\.com$`, src: "^/docs(/.*)$",
+			dst: "https://${host.1}.foo.com$1.html", path: "/docs/x", host: "svc.example.com", dest: "https://svc.foo.com/x.html"},
+		{name: "host token, text after a path group", src: "^(/docs/.*)$", dst: "@301 https://$host$1.html", path: "/docs/x",
+			host: "example.com", dest: "https://example.com/docs/x.html"},
 		{name: "two groups with domain", src: "^/api([^/]*)(/.*)?$", dst: "http://backend$1$2", path: "/api.other.com/x",
 			dest: "http://backend.other.com/x", changed: true},
 		{name: "host from two groups", src: "^/(dev-|prod-)([a-z]+)/(.*)", dst: "http://$1$2/$3", path: "/dev-svc/x",
@@ -710,7 +736,8 @@ func TestService_MatchHostChanged(t *testing.T) {
 					return res
 				},
 				ListFunc: func() ([]URLMapper, error) {
-					return []URLMapper{{Server: "*", SrcMatch: *regexp.MustCompile(tt.src), Dst: tt.dst, ProviderID: PIFile}}, nil
+					return []URLMapper{{Server: cmp.Or(tt.server, "*"), SrcMatch: *regexp.MustCompile(tt.src), Dst: tt.dst,
+						ProviderID: PIFile}}, nil
 				},
 			}
 			svc := NewService([]Provider{p}, time.Millisecond)

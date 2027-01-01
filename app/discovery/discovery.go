@@ -363,6 +363,8 @@ func (s *Service) replaceHost(dest, srv, server string) string {
 // path joins it, and /api@other or /api.other.com would go to another server. A group may still pick the
 // host when the configured text before it is incomplete, as in http://svc-$1 or http://$1.internal/$2. Of
 // adjacent groups only the first one may, so $2 of http://svc-$1$2 has to be empty or start with a slash.
+// When a group or ${host.N} picked the host, a path can't start before the configured text that follows:
+// http://$1$2.internal would go to any server. In http://backend$1.html it can, the host is already set.
 // It looks at dst before host substitution, as a client can end its Host with a dot to look incomplete.
 func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 	scheme, host, ok := strings.Cut(dst, "//")
@@ -382,7 +384,8 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 	}
 
 	complete := false // the host needs nothing from the path
-	ended := false    // a group picked the host and went on to the path, as foo/bar does in http://svc-$1
+	picked := false   // the host so far ends with what a group or ${host.N} gave, not with configured text
+	ended := false    // the path started after a picked host, as foo/bar does in http://svc-$1
 	for _, piece := range reHostPiece.FindAllString(host, -1) {
 		token := reHostToken.MatchString(piece)
 		if token || piece[0] != '$' {
@@ -390,6 +393,11 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 				return true // the configured end of the host became a part of the path
 			}
 			complete = token || !strings.ContainsAny(piece[len(piece)-1:], ".-_:")
+			if strings.HasPrefix(piece, "${host.") {
+				picked = true
+			} else if complete {
+				picked = false
+			}
 			continue
 		}
 		picks := !complete
@@ -399,13 +407,13 @@ func (s *Service) hostChanged(re *regexp.Regexp, src, dst, dest string) bool {
 			continue
 		}
 		name, _, slash := strings.Cut(text, "/")
-		if name == "" {
+		if name == "" && !picked {
 			return false // the path starts here
 		}
-		if !picks || strings.Contains(name, "@") {
+		if name != "" && !picks || strings.Contains(name, "@") {
 			return true
 		}
-		ended = slash
+		picked, ended = true, slash
 	}
 	return !ended && rest != "" && rest[0] != '/' // unlike a group, the rest never picks the host
 }
